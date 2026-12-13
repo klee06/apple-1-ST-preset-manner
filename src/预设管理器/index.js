@@ -1290,8 +1290,12 @@ export function mount() {
     .th-pm-radio-dot.checked { border-color: var(--pm-text); }
     .th-pm-radio-dot.checked::after { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--pm-text); }
 
-    .th-pm-item-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .th-pm-item-ops { display: flex; gap: 1px; align-items: center; }
+    .th-pm-item-name {
+      flex: 1 1 auto; min-width: 0;
+      display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+      line-height: 1.42; word-break: break-word;
+    }
+    .th-pm-item-ops { display: flex; gap: 0; align-items: center; flex: 0 0 auto; }
     .th-pm-mini-btn {
       background: transparent; border: none; color: var(--pm-subtext); cursor: pointer;
       padding: 4px; border-radius: 6px; display: flex; align-items: center; justify-content: center;
