@@ -58,22 +58,29 @@ pnpm release          # 生产构建 + 生成 导入到酒馆/预设管理器-v<
 
 仓库：<https://github.com/klee06/apple-1-ST-preset-manner>
 
-`导入到酒馆/预设管理器-GitHub自动更新.json` 每次刷新会依次尝试 jsDelivr → fastly → raw，拉取仓库里的 `dist/预设管理器/index.js`。使用前提：
+`导入到酒馆/预设管理器-GitHub自动更新.json` 用 `VERSION` 常量指定 tag（当前 `v1.2.0`），每次刷新依次尝试 jsDelivr → fastly → raw。tag 拉取是不可变地址，不会出现“别人拿到一半新一半旧”的情况。
 
-1. 仓库是 **Public**。
-2. `dist` 已提交（`.gitignore` 里忽略了它，用 `git add -f dist` 强制加入）。
-3. 默认分支是 `main`；如果是 `master`，改 JSON 里的 `BRANCH` 常量。
+发新版按这个顺序：
 
 ```powershell
-pnpm build
-git add -f dist
-git commit -m "build: 更新 dist"
-git push
+# 1. 改 package.json 的 version（比如 1.2.1）
+pnpm build                                   # 生产构建
+git add -f dist                              # dist 默认不跟踪，发版时强制加入
+git commit -m "build: v1.2.1"
+git tag -a v1.2.1 -m "v1.2.1"
+git push origin main --tags                  # 代码和 tag 一起推
 ```
 
-改完 push 后，jsDelivr 对 `@main` 有缓存，通常几分钟生效；想立刻生效可以请求一次
-`https://purge.jsdelivr.net/gh/klee06/apple-1-ST-preset-manner@main/dist/预设管理器/index.js` 清缓存，
-或者把 JSON 里的 `@main` 换成 tag（如 `@v1.2.1`）。
+```powershell
+# 2. 把 JSON 里的 VERSION 改成新 tag，重新导入/发给朋友
+const VERSION = 'v1.2.1';
+```
+
+注意：
+
+1. 仓库必须是 **Public**，私有仓库的 raw / jsDelivr 都取不到。
+2. tag 里必须包含 `dist/预设管理器/index.js`，否则 404；用 `git ls-tree -r v1.2.1 -- dist` 可以确认。
+3. `dist` 平时不跟踪（避免每次 `pnpm watch` 都让工作区变脏），只有打 tag 那次才 `git add -f`。
 
 > 国内访问 `raw.githubusercontent.com` 经常失败，所以脚本优先走 jsDelivr；两个源都不通时会打 `console.error`，不影响酒馆其它功能。
 
@@ -96,7 +103,7 @@ git remote add origin https://github.com/<你的账号>/<仓库名>.git
 git push -u origin main
 ```
 
-仓库里不要提交 `node_modules` 和 `dist`（已在 `.gitignore`）；别人克隆后 `pnpm install && pnpm build` 即可。
+仓库里不要提交 `node_modules`；`dist` 平时不跟踪，发版打 tag 时用 `git add -f dist` 临时加入。别人克隆后 `pnpm install && pnpm build` 即可。
 
 ## 已知限制
 
