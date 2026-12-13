@@ -20,7 +20,7 @@ export function mount() {
   const CFG_KEY = 'th_preset_manager_cfg_v6';
   const OLD_STORAGE_KEY_V5 = 'th_preset_manager_folders_v5';
   const OLD_CFG_KEY_V5 = 'th_preset_manager_cfg_v5';
-  const ICON_PAGE_URL = 'https://freeimage.host/i/oqLz2oB';
+  const ICON_PAGE_URL = 'https://iili.io/oTNKarG.png';
   const UNCATEGORIZED_KEY = '__UNCATEGORIZED__';
   const UNNAMED_FOLDER = '未命名';
 
@@ -307,7 +307,7 @@ export function mount() {
   }
 
   async function resolveBallIcon(cfg, ballEl) {
-    const customUrl = cfg.customBallIcon || cfg.cachedIconUrl;
+    const customUrl = cfg.customBallIcon || '';
     if (customUrl) {
       ballEl.innerHTML = `<img src="${customUrl}" alt="预设" />`;
       const img = ballEl.querySelector('img');
@@ -1493,6 +1493,14 @@ export function mount() {
     .th-pm-tree-folder svg { color: var(--pm-active-border); opacity: 0.85; flex-shrink: 0; }
     .th-pm-tree-fnm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .th-pm-tree-cnt { font-size: 9.5px; color: var(--pm-subtext); font-weight: 500; }
+    .th-pm-tree-caret {
+      width: 9px; height: 9px; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center;
+      color: var(--pm-subtext); transition: transform 0.16s; opacity: 0.8;
+    }
+    .th-pm-tree-caret::before { content: '▸'; font-size: 8px; line-height: 1; }
+    .th-pm-tree-caret.is-open { transform: rotate(90deg); }
+    .th-pm-tree-folder.is-toggle, .th-pm-tree-snap.is-toggle { cursor: pointer; border-radius: 6px; }
+    .th-pm-tree-folder.is-toggle:hover, .th-pm-tree-snap.is-toggle:hover { background: var(--pm-hover); }
     .th-pm-tree-snap { display: flex; align-items: center; gap: 5px; padding: 4px 0 2px; min-width: 0; }
     .th-pm-tree-dot { width: 5px; height: 5px; border-radius: 50%; background: var(--pm-subtext); opacity: 0.5; flex-shrink: 0; }
     .th-pm-tree-snapnm { font-size: 11px; color: var(--pm-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1984,8 +1992,10 @@ export function mount() {
 
           <div class="th-pm-help-sec">
             <div class="th-pm-help-title">3. 推理格式化预设联动</div>
-            <div class="th-pm-help-sub">• 自动匹配与手动绑定：</div>
-            <div class="th-pm-help-txt">点击功能栏「绑定推理」可按名称自动匹配分组与酒馆中的推理格式化预设；也可点击每个分组右侧的推理标签手动绑定或直接新建（新名称留空将自动使用当前分组名称）。</div>
+            <div class="th-pm-help-sub">• 一键匹配：</div>
+            <div class="th-pm-help-txt">点功能栏「绑定推理」可按名称自动匹配分组与酒馆里的推理格式化预设；也可以点分组右侧的推理标签手动绑定或直接新建（新名称留空会自动用分组名当预设名）。</div>
+            <div class="th-pm-help-sub">• 分组默认与单个覆盖：</div>
+            <div class="th-pm-help-txt">日常就按<b>分组</b>分配推理预设——在分组标题右侧的推理标签上绑一次，这组里的所有预设都跟着用，分类（同一作者的不同版本）搬来搬去也不会丢推理绑定。只有个别预设需要例外时，才会在它的行上单独挂一个推理标签；没单独绑定的预设不再显示空的推理按钮，列表更干净。</div>
             <div class="th-pm-help-sub">• 切换同步：</div>
             <div class="th-pm-help-txt">绑定后，无论在本窗口还是酒馆原下拉框切换该分组的预设，都会自动同步切换对应的推理格式化预设。</div>
             <div class="th-pm-help-sub">• 互不串味：</div>
@@ -2001,13 +2011,13 @@ export function mount() {
             <div class="th-pm-help-sub">• 自动套用：</div>
             <div class="th-pm-help-txt">绑定面板右上角「切聊天时自动套用」默认开启。切角色 / 切聊天（包括点开一条旧聊天、新建聊天里的第一条消息）后，插件会先逐项比对当前状态与绑定快照——预设、条目开关、分组开关、预设正则、预设脚本、推理，只要有一项不符就自动还原，效果和手动点一次「还原」完全一致；酒馆自己异步切预设会晚几百毫秒，所以会在几秒内复查几轮，直到对齐为止，仍不齐会弹提示让你手动还原。</div>
             <div class="th-pm-help-sub">• 绑定清单：</div>
-            <div class="th-pm-help-txt">「按对象」看每个角色/聊天绑了哪份快照；「按快照」可以一层层展开文件夹，看某份快照被哪些角色和聊天用过。快照被删掉时，指向它的绑定会一起清掉，不会悄悄退化成「只切预设」。</div>
+            <div class="th-pm-help-txt">「按对象」看每个角色/聊天绑了哪份快照；「按快照」按快照区的文件夹分层展开——顶层只列文件夹和里面的快照数量，点文件夹展开下一层，点快照再展开「谁在用它」，跟快照页的目录结构一一对应，快照再多也不会拉成一条长龙。快照被删掉时，指向它的绑定会一起清掉，不会悄悄退化成「只切预设」。</div>
           </div>
 
           <div class="th-pm-help-sec">
             <div class="th-pm-help-title">5. 快照库（含多级文件夹）</div>
             <div class="th-pm-help-sub">• 快照里存了什么：</div>
-            <div class="th-pm-help-txt">当前预设（含条目本体，过大时只记开关）、<b>每条预设条目的开关</b>、<b>酒馆助手的条目分组及各组开关</b>、推理格式化预设、<b>预设正则</b>与<b>预设脚本</b>的开关，以及当时的角色与聊天。</div>
+            <div class="th-pm-help-txt">只记<b>状态</b>，不存预设本体：当前预设名、<b>每条预设条目的开关</b>、<b>酒馆助手的条目分组及各组开关</b>、推理格式化预设、<b>预设正则</b>与<b>预设脚本</b>的开关，以及当时的角色与聊天。快照不是预设备份，不复制正文和参数；预设本体被删掉时，快照会提示找不到该预设，而不是凭空重建一个。</div>
             <div class="th-pm-help-sub">• 只记「跟着预设走」的那部分：</div>
             <div class="th-pm-help-txt">正则和脚本有全局、角色、预设三种作用域。<b>快照只记录预设作用域</b>（挂在预设身上的那部分），全局和角色作用域是所有预设、所有聊天共用的，不采集也不还原——这样还原一份快照绝不会顺带改到别的预设或别的角色。卡片上的「预设正则 1/2」「预设脚本 1/2」就是这份记录。</div>
             <div class="th-pm-help-sub">• 条目与分组：</div>
@@ -3072,8 +3082,8 @@ export function mount() {
           ${isActive ? `<span class="th-pm-active-tag">使用中</span>` : ''}
           <div class="th-pm-item-ops">
             ${itemReasonName
-              ? `<button class="th-pm-mini-btn th-pm-item-reason is-bound" title="该预设独立绑定推理格式：${itemReasonName}（点击修改）">${ICONS.think}<span>${itemReasonLabel}</span></button>`
-              : `<button class="th-pm-mini-btn th-pm-item-reason" title="为该预设单独绑定推理格式化预设">${ICONS.think}</button>`}
+              ? `<button class="th-pm-mini-btn th-pm-item-reason is-bound" title="该预设单独绑定了推理格式：${itemReasonName}（分组默认不生效，点击修改或解绑）">${ICONS.think}<span>${itemReasonLabel}</span></button>`
+              : ''}
             <button class="th-pm-mini-btn th-pm-switch ${isActive ? 'is-active-check' : ''}" title="${isActive ? '当前正在使用此预设' : '切换到此预设'}">${isActive ? ICONS.checkActive : ICONS.checkIdle}</button>
             <button class="th-pm-mini-btn th-pm-move" title="所在分组：${group.rawName}（点击快速归档）">${ICONS.folderMove}</button>
             <button class="th-pm-mini-btn th-pm-copy" title="后台复制完整预设">${ICONS.copy}</button>
@@ -3088,7 +3098,8 @@ export function mount() {
             updateModeBars(); renderList();
           });
         }
-        itemEl.querySelector('.th-pm-item-reason').addEventListener('click', (e) => {
+        const reasonBtn = itemEl.querySelector('.th-pm-item-reason');
+        if (reasonBtn) reasonBtn.addEventListener('click', (e) => {
           e.stopPropagation();
           openReasoningModal({ type: 'preset', name });
         });

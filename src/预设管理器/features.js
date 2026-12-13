@@ -435,14 +435,7 @@ export function mountFeatures(ctx) {
     const d = data();
     const list = await ctx.getPresetList();
     if (snap.preset) {
-      if (!list.includes(snap.preset)) {
-        if (snap.presetData) await ctx.saveNewPresetBackground(snap.preset, snap.presetData);
-        else return showToast(`快照里的预设「${snap.preset}」已不存在，且快照未保存预设本体`, 'error');
-      } else if (opt.restoreBody && snap.presetData) {
-        const ok = await showConfirm('覆盖预设本体', `将用快照内容覆盖预设「${snap.preset}」的当前配置（条目开关、参数等），确定继续？`, true);
-        if (!ok) return false;
-        await ctx.saveNewPresetBackground(snap.preset, snap.presetData);
-      }
+      if (!list.includes(snap.preset)) return showToast(`快照里的预设「${snap.preset}」已不存在（快照只记开关状态，不保存预设本体）`, 'error');
       const cur = ctx.getCurrentPresetName();
       if (cur !== snap.preset) await ctx.switchPreset(snap.preset);
     }
@@ -472,11 +465,6 @@ export function mountFeatures(ctx) {
     const name = await showPrompt('新建快照', `${preset} · ${fmtTime(Date.now())}`, '给这个快照起个名字...');
     if (!name || !name.trim()) return;
     const presetData = await ctx.getPresetData(preset);
-    let body = presetData;
-    let bodySkipped = false;
-    try {
-      if (presetData && JSON.stringify(presetData).length > 160000) { body = null; bodySkipped = true; }
-    } catch {}
     const info = getCurrentInfoSafe();
     const snap = {
       id: uid(),
@@ -484,7 +472,6 @@ export function mountFeatures(ctx) {
       folderId: snapPath.length ? snapPath[snapPath.length - 1] : '',
       createdAt: Date.now(),
       preset,
-      presetData: body,
       promptState: capturePromptState(presetData, preset),
       reasoning: currentReasoningName(),
       regex: captureRegex(),
@@ -497,7 +484,7 @@ export function mountFeatures(ctx) {
     d.snapshots.unshift(snap);
     if (!save(d)) { showToast('快照保存失败：本地存储空间不足', 'error'); return; }
     renderSnap();
-    showToast(bodySkipped ? `已保存快照「${snap.name}」（预设本体过大，仅记录开关状态）` : `已保存快照「${snap.name}」`, 'success');
+    showToast(`已保存快照「${snap.name}」`, 'success');
   }
 
   function currentReasoningName() {
@@ -637,7 +624,8 @@ export function mountFeatures(ctx) {
 
   let bindView = 'obj';
 
-  /* 按快照查看：文件夹 → 快照 → 绑定了谁 */
+  /* 按快照查看：文件夹 → 快照 → 绑定了谁，逐层可折叠 */
+  let bindOpen = new Set();
   function renderBindingTree(rowsIn) {
     const tree = winEl.querySelector('#th-pm-bind-tree');
     if (!tree) return;
@@ -648,36 +636,54 @@ export function mountFeatures(ctx) {
     const has = id => !!(bySnap[id] && bySnap[id].length);
     const html = [];
     const kindTag = r => `<span class="th-pm-bind-kind ${r.kind}">${r.kind === 'chat' ? '聊天' : '角色'}</span>`;
+    const caret = open => `<span class="th-pm-tree-caret ${open ? 'is-open' : ''}"></span>`;
+
+    const bindRow = (r, depth) => {
+      html.push(`<div class="th-pm-tree-bind" style="padding-left:${depth * 13 + 15}px">
+        ${kindTag(r)}<span class="th-pm-tree-nm" title="${esc(r.name)}">${esc(r.name)}</span>
+        <span class="th-pm-tree-arrow">→</span><span class="th-pm-tree-p" title="${esc(r.target)}">${esc(r.target)}</span>
+      </div>`);
+    };
 
     const snapBlock = (s, depth) => {
-      html.push(`<div class="th-pm-tree-snap" style="padding-left:${depth * 13}px">
-        <span class="th-pm-tree-dot"></span>
+      const binds = bySnap[s.id] || [];
+      const key = 's:' + s.id;
+      const open = bindOpen.has(key);
+      html.push(`<div class="th-pm-tree-snap is-toggle" data-ts="${esc(s.id)}" style="padding-left:${depth * 13 + 15}px">
+        ${caret(open)}
         <span class="th-pm-tree-snapnm" title="${esc(s.name)}">${esc(s.name)}</span>
         <span class="th-pm-chip">${esc(s.preset || '')}</span>
+        <span class="th-pm-tree-cnt">${binds.length}</span>
       </div>`);
-      (bySnap[s.id] || []).forEach(r => {
-        html.push(`<div class="th-pm-tree-bind" style="padding-left:${(depth + 1) * 13}px">
-          ${kindTag(r)}<span class="th-pm-tree-nm" title="${esc(r.name)}">${esc(r.name)}</span>
-          <span class="th-pm-tree-arrow">→</span><span class="th-pm-tree-p" title="${esc(r.target)}">${esc(r.target)}</span>
-        </div>`);
-      });
+      if (open) binds.forEach(r => bindRow(r, depth + 1));
     };
 
     const subtreeHas = (fid, guard = 0) => {
       if (guard > 12) return false;
       return d.snapFolders.some(x => x.parentId === fid && (d.snapshots.some(s => s.folderId === x.id && has(s.id)) || subtreeHas(x.id, guard + 1)));
     };
+    const subtreeCount = (fid, guard = 0) => {
+      if (guard > 12) return 0;
+      return d.snapFolders.filter(x => x.parentId === fid).reduce((n, x) =>
+        n + d.snapshots.filter(s => s.folderId === x.id && has(s.id)).length + subtreeCount(x.id, guard + 1), 0);
+    };
 
     const walk = (parentId, depth) => {
       d.snapFolders.filter(f => (f.parentId || '') === parentId).forEach(f => {
         const snaps = d.snapshots.filter(s => s.folderId === f.id && has(s.id)).sort((a, b) => b.createdAt - a.createdAt);
         if (!snaps.length && !subtreeHas(f.id)) return;
-        html.push(`<div class="th-pm-tree-folder" style="padding-left:${depth * 13}px">
+        const key = 'f:' + f.id;
+        const open = bindOpen.has(key);
+        const total = snaps.length + subtreeCount(f.id);
+        html.push(`<div class="th-pm-tree-folder is-toggle" data-tf="${esc(f.id)}" style="padding-left:${depth * 13}px">
+          ${caret(open)}
           ${ctx.ICONS.folder}<span class="th-pm-tree-fnm" title="${esc(f.name)}">${esc(f.name)}</span>
-          ${snaps.length ? `<span class="th-pm-tree-cnt">${snaps.length}</span>` : ''}
+          <span class="th-pm-tree-cnt">${total}</span>
         </div>`);
-        snaps.forEach(s => snapBlock(s, depth + 1));
-        walk(f.id, depth + 1);
+        if (open) {
+          snaps.forEach(s => snapBlock(s, depth + 1));
+          walk(f.id, depth + 1);
+        }
       });
     };
 
@@ -686,23 +692,29 @@ export function mountFeatures(ctx) {
 
     Object.keys(bySnap).filter(id => !d.snapshots.some(s => s.id === id)).forEach(id => {
       html.push(`<div class="th-pm-tree-folder">${ctx.ICONS.folder}<span class="th-pm-tree-fnm">已删除的快照</span></div>`);
-      bySnap[id].forEach(r => {
-        html.push(`<div class="th-pm-tree-bind" style="padding-left:13px">${kindTag(r)}<span class="th-pm-tree-nm">${esc(r.name)}</span><span class="th-pm-tree-arrow">→</span><span class="th-pm-tree-p">${esc(r.target)}</span></div>`);
-      });
+      bySnap[id].forEach(r => bindRow(r, 0));
     });
 
     /* 旧版「直接绑预设」的绑定：保留可用，但不在快照树下，单独列出来提醒改绑快照 */
     const legacy = rows.filter(r => !r.snapshotId);
     if (legacy.length) {
       html.push(`<div class="th-pm-tree-folder"><span class="th-pm-tree-fnm">旧版预设绑定 · 建议改成快照</span><span class="th-pm-tree-cnt">${legacy.length}</span></div>`);
-      legacy.forEach(r => {
-        html.push(`<div class="th-pm-tree-bind" style="padding-left:13px">${kindTag(r)}<span class="th-pm-tree-nm" title="${esc(r.name)}">${esc(r.name)}</span><span class="th-pm-tree-arrow">→</span><span class="th-pm-tree-p" title="${esc(r.target)}">${esc(r.target)}</span></div>`);
-      });
+      legacy.forEach(r => bindRow(r, 0));
     }
 
     tree.innerHTML = html.length
       ? html.join('')
       : '<div class="th-pm-empty">还没有「快照 → 对象」的绑定。在快照页点「⋯ → 绑到当前聊天」，这里就会按文件夹列出来。</div>';
+    tree.querySelectorAll('[data-tf]').forEach(el => el.addEventListener('click', () => {
+      const k = 'f:' + el.dataset.tf;
+      if (bindOpen.has(k)) bindOpen.delete(k); else bindOpen.add(k);
+      renderBindingTree(rows);
+    }));
+    tree.querySelectorAll('[data-ts]').forEach(el => el.addEventListener('click', () => {
+      const k = 's:' + el.dataset.ts;
+      if (bindOpen.has(k)) bindOpen.delete(k); else bindOpen.add(k);
+      renderBindingTree(rows);
+    }));
     tree.hidden = bindView !== 'snap';
     tree.style.display = bindView === 'snap' ? 'block' : 'none';
   }
@@ -972,7 +984,7 @@ export function mountFeatures(ctx) {
           closeCardMenus();
           if (act === 'apply') {
             const ok = await showConfirm('还原快照', `将切换到预设「${s.preset}」，并还原条目 / 分组开关与预设正则、预设脚本状态，确定继续？`);
-            if (ok) await applySnapshot(s, { restoreBody: false });
+            if (ok) await applySnapshot(s);
           } else if (act === 'bindchat') {
             const info = getCurrentInfoSafe();
             if (!info || !info.chatKey) return showToast('当前没有打开的聊天', 'error');

@@ -369,8 +369,8 @@ async function t1() {
   await wait(250);
   out.before = [__t.cur(), __t.curReason()];
 
-  const card = itemEl('预设 · 战斗');
-  click(card.querySelector('.th-pm-item-reason'));
+  const grp = $$('.th-pm-group').find(g => g.dataset.gname === '预设 · 战斗');
+  click(grp.querySelector('.th-pm-reason-pill'));
   await wait(250);
   const opt = $$('#th-pm-reason-list .th-pm-move-opt').find(o => o.textContent.includes('推理 · 剧情'));
   click(opt);
@@ -656,12 +656,39 @@ async function t8() {
   return out;
 }
 
+async function t9() {
+  const out = { name: 'T9 绑定按快照树逐层折叠' };
+  await ensureOpen();
+  click($('[data-tab="binding"]'));
+  await wait(350);
+  const seg = $$('#th-pm-bind-seg button').find(b => b.dataset.view === 'snap');
+  click(seg);
+  await wait(450);
+
+  out.hasFolderRows = $$('#th-pm-bind-tree [data-tf]').length > 0;
+  out.collapsedByDefault = $$('#th-pm-bind-tree [data-tf] .th-pm-tree-caret.is-open').length === 0
+    && $$('#th-pm-bind-tree .th-pm-tree-bind').length === 0;
+
+  const f0 = $('#th-pm-bind-tree [data-tf]');
+  if (f0) { click(f0); await wait(300); }
+  out.folderExpands = $$('#th-pm-bind-tree [data-tf] .th-pm-tree-caret.is-open').length >= 1;
+
+  out.hasSnapRows = $$('#th-pm-bind-tree [data-ts]').length > 0;
+  out.snapCollapsed = $$('#th-pm-bind-tree .th-pm-tree-bind').length === 0;
+
+  const s = $('#th-pm-bind-tree [data-ts]');
+  if (s) { click(s); await wait(300); }
+  out.expandedBinds = $$('#th-pm-bind-tree .th-pm-tree-bind').length;
+  out.pass = out.hasFolderRows && out.collapsedByDefault && out.folderExpands && out.hasSnapRows && out.snapCollapsed && out.expandedBinds >= 1;
+  return out;
+}
+
 async function runAll() {
   const box = $('#test-out');
   box.style.display = 'block';
   box.textContent = '运行中...';
   const results = [];
-  for (const fn of [t1, t2, t3, t4, t5, t6, t7, t8]) {
+  for (const fn of [t1, t2, t3, t4, t5, t6, t7, t8, t9]) {
     try {
       results.push(await fn());
     } catch (e) {
