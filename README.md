@@ -2,7 +2,7 @@
 
 SillyTavern 预设管理器（酒馆助手脚本）。基于 [tavern_helper_template](https://github.com/StageDog/tavern_helper_template) 的工程化版本，可本地实时调试、可打包分发给朋友。
 
-当前版本：**v1.3.4**
+当前版本：**v1.3.5**
 
 ## 能做什么
 

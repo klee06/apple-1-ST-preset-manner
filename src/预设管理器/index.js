@@ -149,8 +149,8 @@ export function mount() {
     }
     const bust = Date.now();
     const urls = [
-      `https://cdn.jsdelivr.net/gh/${REPO_SLUG}@main/package.json?t=${bust}`,
       `https://raw.githubusercontent.com/${REPO_SLUG}/main/package.json?t=${bust}`,
+      `https://cdn.jsdelivr.net/gh/${REPO_SLUG}@main/package.json?t=${bust}`,
     ];
     let latest = '';
     for (const u of urls) {
