@@ -8,6 +8,14 @@ export function mount() {
   const doc = win.document;
   const TH = localWin.TavernHelper || win.TavernHelper || null;
 
+  // ========== 版本信息（由启动器脚本写入 window.__TH_PM_BOOT__）==========
+  const BOOT = (() => {
+    try { return localWin.__TH_PM_BOOT__ || {}; } catch { return {}; }
+  })();
+  const RUN_VER = String(BOOT.tag || 'dev');
+  const REQ_VER = String(BOOT.requested || RUN_VER);
+  const IS_FALLBACK = RUN_VER !== REQ_VER;
+
   const STORAGE_KEY = 'th_preset_manager_folders_v6';
   const CFG_KEY = 'th_preset_manager_cfg_v6';
   const OLD_STORAGE_KEY_V5 = 'th_preset_manager_folders_v5';
@@ -922,6 +930,20 @@ export function mount() {
       letter-spacing: 0.2em; text-transform: uppercase; white-space: nowrap;
       opacity: 0.7; padding-left: 1px;
     }
+    .th-pm-ver {
+      display: inline-block; margin-left: 4px; padding: 1px 4px 2px;
+      font-size: 8px; font-weight: 600; letter-spacing: 0.04em; text-transform: none;
+      border-radius: 5px; color: var(--pm-subtext);
+      background: rgba(128, 128, 128, 0.14);
+      border: 1px solid transparent; cursor: default; vertical-align: 1px;
+    }
+    .th-pm-ver.is-warn {
+      color: #c2761d; background: rgba(194, 118, 29, 0.14);
+      border-color: rgba(194, 118, 29, 0.28);
+    }
+    .th-pm-ver.is-dev {
+      color: #7a8190; background: rgba(122, 129, 144, 0.16);
+    }
 
     .th-pm-actions { display: flex; gap: 5px; align-items: center; position: relative; flex-shrink: 0; }
     .th-pm-icon-btn {
@@ -1629,7 +1651,7 @@ export function mount() {
           <div class="th-pm-logo">${ICONS.appleSolid}</div>
           <div class="th-pm-title-text">
             <div class="th-pm-title-main"><span>小熊猫的苹果</span><span class="th-pm-badge">1号</span></div>
-            <div class="th-pm-title-sub">Preset Manager</div>
+            <div class="th-pm-title-sub">Preset Manager<span class="th-pm-ver ${IS_FALLBACK ? 'is-warn' : (RUN_VER === 'dev' ? 'is-dev' : '')}" title="${IS_FALLBACK ? `脚本里写的是 ${REQ_VER}，但拉取失败，已自动回退到 ${RUN_VER}` : `当前运行版本 ${RUN_VER}`}">${RUN_VER}</span></div>
           </div>
         </div>
         <div class="th-pm-actions">
@@ -1789,6 +1811,16 @@ export function mount() {
           <div class="th-pm-modal-head">
             <span class="th-pm-pop-title" style="font-size:13px;">使用指南</span>
             <button class="th-pm-mini-btn" id="th-pm-help-close-top" title="关闭">${ICONS.close}</button>
+          </div>
+
+          <div class="th-pm-help-sec">
+            <div class="th-pm-help-title">版本与更新</div>
+            <div class="th-pm-help-sub">• 当前运行版本：</div>
+            <div class="th-pm-help-txt"><code>${RUN_VER}</code>${IS_FALLBACK ? `（脚本里写的是 <code>${REQ_VER}</code>，拉取失败，已自动回退）` : ''}</div>
+            <div class="th-pm-help-sub">• 更新方法：</div>
+            <div class="th-pm-help-txt">酒馆助手 → 脚本库 → 本脚本，把第一行的 <code>const VERSION = '...'</code> 整行替换成公告里给的版本号，保存后刷新酒馆。</div>
+            <div class="th-pm-help-sub">• 更新失败会自愈：</div>
+            <div class="th-pm-help-txt">版本号写错、或新版 tag 还没推上去时，会自动用回退版本启动，不会白屏；这种情况下标题右侧的版本号会变成橙色。</div>
           </div>
 
           <div class="th-pm-help-sec">

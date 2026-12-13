@@ -58,7 +58,11 @@ pnpm release          # 生产构建 + 生成 导入到酒馆/预设管理器-v<
 
 仓库：<https://github.com/klee06/apple-1-ST-preset-manner>
 
-`导入到酒馆/预设管理器-GitHub自动更新.json` 用 `VERSION` 常量指定 tag（当前 `v1.2.0`），每次刷新依次尝试 jsDelivr → fastly → raw。tag 拉取是不可变地址，不会出现“别人拿到一半新一半旧”的情况。
+`导入到酒馆/预设管理器-GitHub自动更新.json` 用 `VERSION` 常量指定 tag（当前 `v1.2.1`），拉不到时自动回退到 `FALLBACK`（当前 `v1.2.0`），每次刷新依次尝试 jsDelivr → fastly → raw。tag 是不可变地址，不会出现“别人拿到一半新一半旧”的情况。
+
+存根源码在 `stub/预设管理器-存根.js`，改完跑 `pnpm stub` 生成上面那个 JSON（不要手改 JSON 里的转义）。
+
+用户更新只要三步：酒馆助手 → 脚本库 → 本脚本 → 把第一行 `const VERSION = '...'` 整行替换成公告版本 → 保存（`content` 一变酒馆助手会重建 iframe，当场生效，刷新只是保险）。版本写错会自动回退旧版，标题右侧的版本号变橙色提示。
 
 发新版按这个顺序：
 
@@ -72,8 +76,8 @@ git push origin main --tags                  # 代码和 tag 一起推
 ```
 
 ```powershell
-# 2. 把 JSON 里的 VERSION 改成新 tag，重新导入/发给朋友
-const VERSION = 'v1.2.1';
+# 2. 改 stub/预设管理器-存根.js 里的 VERSION（FALLBACK 一般不动），再生成新 JSON
+pnpm stub        # 输出 导入到酒馆/预设管理器-GitHub自动更新.json
 ```
 
 注意：

@@ -1,12 +1,13 @@
 {
   "name": "xiaoxiongmao-apple-1",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "小熊猫的苹果1号 · SillyTavern 预设管理器（分组 / 绑定 / 快照）",
   "scripts": {
     "build:dev": "webpack --mode development",
     "build": "webpack --mode production",
     "watch": "webpack --mode development --watch --progress",
     "release": "pnpm build && node tools/make-release.mjs",
+    "stub": "node tools/make-stub-json.mjs",
     "format": "prettier --write \"src/**/*.{ts,tsx,js,jsx,css,scss,html,vue}\" --no-error-on-unmatched-pattern",
     "lint": "eslint",
     "lint:fix": "eslint --fix",
