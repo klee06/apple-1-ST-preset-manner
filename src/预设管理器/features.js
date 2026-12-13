@@ -69,37 +69,104 @@ export function mountFeatures(ctx) {
     return null;
   }
 
-  let applying = false;
+  let applyToken = 0;
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+  /* 归一化分组：只比「有哪些组、每个组开没开、条目归到哪个组」，忽略折叠状态 */
+  function normGroups(g) {
+    if (!g || typeof g !== 'object') return null;
+    const groups = (Array.isArray(g.groups) ? g.groups : [])
+      .map(x => ({ id: String(x && x.id), name: String((x && x.name) || ''), enabled: !(x && x.enabled === false) }))
+      .sort((a, b) => a.id.localeCompare(b.id));
+    const prompts = Object.keys(g.prompts || {}).sort()
+      .map(k => [k, String((g.prompts[k] && g.prompts[k].groupId) || '')]);
+    return { groups, prompts };
+  }
+
+  /* 当前状态是否已经和快照一致（预设、条目、分组、预设正则/脚本、推理） */
+  async function snapshotMatches(snap) {
+    if (!snap) return false;
+    if (snap.preset && ctx.getCurrentPresetName() !== snap.preset) return false;
+    const live = isCurrentPreset(snap.preset) ? getLivePreset() : null;
+    const st = snap.promptState;
+    if (st) {
+      if (Array.isArray(st.promptOrder) && live && Array.isArray(live.prompt_order)) {
+        const cur = new Map(live.prompt_order.map(e => [String(e && e.character_id), Array.isArray(e && e.order) ? e.order : []]));
+        for (const e of st.promptOrder) {
+          const order = cur.get(String(e.character_id));
+          if (!order) continue;
+          const m = new Map(order.filter(o => o && o.identifier).map(o => [o.identifier, o.enabled !== false]));
+          for (const o of (e.order || [])) {
+            if (o && m.has(o.identifier) && m.get(o.identifier) !== !!o.enabled) return false;
+          }
+        }
+      }
+      if (st.groups && live) {
+        const curGroups = live.extensions && live.extensions.baibaiToolkit && live.extensions.baibaiToolkit.presetPromptGroups;
+        if (JSON.stringify(normGroups(curGroups)) !== JSON.stringify(normGroups(st.groups))) return false;
+      }
+    }
+    try {
+      const rx = thFn('getTavernRegexes');
+      if (rx && snap.regex && Array.isArray(snap.regex.preset) && snap.regex.preset.length) {
+        const m = new Map((rx({ type: 'preset' }) || []).map(r => [r.id, !!r.enabled]));
+        for (const r of snap.regex.preset) { if (r && m.has(r.id) && m.get(r.id) !== !!r.enabled) return false; }
+      }
+      const stf = thFn('getScriptTrees');
+      if (stf && snap.scripts && Array.isArray(snap.scripts.preset) && snap.scripts.preset.length) {
+        const m = new Map(flattenScripts(stf({ type: 'preset' })).map(s => [s.id, !!s.enabled]));
+        for (const s of snap.scripts.preset) { if (s && m.has(s.id) && m.get(s.id) !== !!s.enabled) return false; }
+      }
+    } catch {}
+    if (snap.reasoning) {
+      const cur = currentReasoningName();
+      if (cur && cur !== snap.reasoning) return false;
+    }
+    return true;
+  }
+
+  /* 切进聊天/角色后：先比一次，不符合就按「还原」那套整份套上；酒馆有时会在我们之后再自动切预设，
+     所以隔几拍再验一次，直到一致或放弃，避免被人家盖回去。 */
   async function applyBindingForCurrentChat(reason = 'auto') {
-    if (applying) return;
+    const manual = reason === 'manual';
     const d = data();
-    if (d.autoApply === false) return;
+    if (d.autoApply === false && !manual) return;
     const info = getContextInfo();
     const b = resolveBinding(d, info);
     if (!b) return;
-    if (b.snapshotId) {
-      const snap = d.snapshots.find(s => s.id === b.snapshotId);
-      if (!snap) {
-        if (reason === 'manual') showToast('这条绑定指向的快照已被删除', 'error');
-        return;
-      }
-      applying = true;
-      try { await applySnapshot(snap, { silent: reason !== 'manual' }); }
-      finally { setTimeout(() => { applying = false; }, 600); }
-      return;
-    }
-    if (!b.preset) return;
-    const cur = ctx.getCurrentPresetName();
-    if (cur === b.preset) return;
-    const list = await ctx.getPresetList();
-    if (!list.includes(b.preset)) return;
-    applying = true;
-    try {
+    if (!b.snapshotId) {
+      /* 旧版「只绑预设」记录：保持原来的轻量行为 */
+      if (!b.preset) return;
+      if (ctx.getCurrentPresetName() === b.preset) return;
+      const list = await ctx.getPresetList();
+      if (!list.includes(b.preset)) return;
       await ctx.switchPreset(b.preset);
       if (typeof ctx.syncReasoningForPreset === 'function') await ctx.syncReasoningForPreset(b.preset);
-      if (reason === 'manual') showToast(`已按${b.from === 'chat' ? '聊天' : '角色'}绑定切换到「${b.preset}」`, 'success');
-    } finally {
-      setTimeout(() => { applying = false; }, 600);
+      if (manual) showToast(`已按${b.from === 'chat' ? '聊天' : '角色'}绑定切换到「${b.preset}」`, 'success');
+      return;
+    }
+    const snap = d.snapshots.find(s => s.id === b.snapshotId);
+    if (!snap) {
+      if (manual) showToast('这条绑定指向的快照已被删除', 'error');
+      return;
+    }
+    const token = ++applyToken;
+    let applied = false;
+    for (const delay of [0, 600, 1400, 2600, 4500]) {
+      if (delay) await sleep(delay);
+      if (token !== applyToken) return;
+      if (await snapshotMatches(snap)) {
+        if (manual) showToast(`当前状态已经和快照「${snap.name}」一致`, 'success');
+        return;
+      }
+      await applySnapshot(snap, { silent: !manual });
+      applied = true;
+    }
+    if (token !== applyToken) return;
+    if (await snapshotMatches(snap)) {
+      if (manual) showToast(`已按${b.from === 'chat' ? '聊天' : '角色'}绑定套用快照「${snap.name}」`, 'success');
+    } else if (applied) {
+      showToast(`绑定快照「${snap.name}」没能完全套上，请打开快照页点一次「还原」`, 'error');
     }
   }
 
@@ -1201,13 +1268,15 @@ export function mountFeatures(ctx) {
   let chatTimer = null;
   const scheduleApply = () => {
     clearTimeout(chatTimer);
-    chatTimer = setTimeout(() => { applyBindingForCurrentChat('auto').catch(() => {}); }, 400);
+    chatTimer = setTimeout(() => { applyBindingForCurrentChat('auto').catch(() => {}); }, 600);
   };
 
   const c = ctx.getSTContext();
   if (c && c.eventSource && typeof c.eventSource.on === 'function') {
     const types = c.eventTypes || {};
-    const evts = [types.CHAT_CHANGED, types.CHARACTER_PAGE_LOADED, types.CHARACTER_FIRST_MESSAGE_SELECTED].filter(Boolean);
+    /* 只认「真的进了聊天」：CHAT_CHANGED / 开局第一句。
+       不在 CHARACTER_PAGE_LOADED 上动手，避免只是翻角色卡就悄悄换掉当前预设。 */
+    const evts = [types.CHAT_CHANGED, types.CHARACTER_FIRST_MESSAGE_SELECTED].filter(Boolean);
     evts.forEach(ev => c.eventSource.on(ev, scheduleApply));
     ctx.registerCleanup(() => { evts.forEach(ev => { try { c.eventSource.removeListener(ev, scheduleApply); } catch {} }); });
   }

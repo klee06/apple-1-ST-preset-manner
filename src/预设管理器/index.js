@@ -102,7 +102,76 @@ export function mount() {
     }
   }
   function saveCfg(cfg) {
-    win.localStorage.setItem(CFG_KEY, JSON.stringify(cfg));
+    try { win.localStorage.setItem(CFG_KEY, JSON.stringify(cfg)); return true; }
+    catch (e) { console.warn('[预设管理器] 配置保存失败（可能超出本地存储限额）', e); return false; }
+  }
+
+  // ========== 2.0 版本比较 / 检测更新 ==========
+  const REPO_SLUG = 'klee06/apple-1-ST-preset-manner';
+  function verArr(v) {
+    return String(v || '').replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
+  }
+  function cmpVer(a, b) {
+    const A = verArr(a), B = verArr(b);
+    for (let i = 0; i < 3; i++) { const d = (A[i] || 0) - (B[i] || 0); if (d) return d > 0 ? 1 : -1; }
+    return 0;
+  }
+  function copyText(text) {
+    try {
+      if (win.navigator && win.navigator.clipboard && typeof win.navigator.clipboard.writeText === 'function') {
+        win.navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch {}
+    try {
+      const ta = doc.createElement('textarea');
+      ta.value = text;
+      ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0';
+      doc.body.appendChild(ta);
+      ta.select();
+      const ok = doc.execCommand('copy');
+      ta.remove();
+      return ok;
+    } catch { return false; }
+  }
+
+  async function checkUpdate() {
+    const chip = winEl ? winEl.querySelector('.th-pm-ver') : null;
+    const restore = () => {
+      if (!chip) return;
+      chip.classList.remove('is-checking');
+      chip.textContent = chip.dataset.prevVer || RUN_VER;
+    };
+    if (chip) {
+      chip.dataset.prevVer = chip.textContent;
+      chip.classList.add('is-checking');
+      chip.textContent = '检查中…';
+    }
+    const bust = Date.now();
+    const urls = [
+      `https://cdn.jsdelivr.net/gh/${REPO_SLUG}@main/package.json?t=${bust}`,
+      `https://raw.githubusercontent.com/${REPO_SLUG}/main/package.json?t=${bust}`,
+    ];
+    let latest = '';
+    for (const u of urls) {
+      try {
+        const r = await win.fetch(u, { cache: 'no-store' });
+        if (!r.ok) continue;
+        const j = await r.json();
+        if (j && j.version) { latest = 'v' + String(j.version).replace(/^v/i, ''); break; }
+      } catch {}
+    }
+    restore();
+    if (!latest) return showToast('检查更新失败：连不上 jsDelivr / GitHub，稍后再试', 'error');
+
+    if (cmpVer(latest, RUN_VER) > 0) {
+      const ok = await showConfirm('发现新版本', `最新版：${latest}\n你当前：${RUN_VER}\n\n更新方法：酒馆助手 → 脚本库 → 本脚本，把第一行 const VERSION = '...' 改成 '${latest}'，保存即生效。\n\n点「确定」把版本号复制到剪贴板。`);
+      if (ok) showToast(copyText(latest) ? `已复制 ${latest}` : `请手动输入 ${latest}`, 'success');
+    } else if (cmpVer(latest, RUN_VER) < 0) {
+      showToast(`当前 ${RUN_VER} 比线上 main（${latest}）还新，应该是刚发版还没同步`, 'success');
+    } else {
+      showToast(`已是最新版本（${RUN_VER}）`, 'success');
+    }
   }
 
   // ========== 2.1 文件夹路径工具（用「古代/战斗/嘻嘻哈哈老师」这种路径表示多级目录） ==========
@@ -956,12 +1025,17 @@ export function mount() {
       opacity: 0.7; padding-left: 1px;
     }
     .th-pm-ver {
-      display: inline-block; margin-left: 4px; padding: 1px 4px 2px;
-      font-size: 8px; font-weight: 600; letter-spacing: 0.04em; text-transform: none;
+      display: inline-block; margin-left: 4px; padding: 1px 5px 2px;
+      font-size: 9.5px; font-weight: 600; letter-spacing: 0.03em; text-transform: none;
       border-radius: 5px; color: var(--pm-subtext);
       background: rgba(128, 128, 128, 0.14);
-      border: 1px solid transparent; cursor: default; vertical-align: 1px;
+      border: 1px solid transparent; cursor: pointer; vertical-align: 1px;
+      transition: color 0.15s, background 0.15s, border-color 0.15s;
     }
+    .th-pm-ver:hover {
+      color: var(--pm-text); background: var(--pm-hover); border-color: var(--pm-border);
+    }
+    .th-pm-ver.is-checking { opacity: 0.65; }
     .th-pm-ver.is-warn {
       color: #c2761d; background: rgba(194, 118, 29, 0.14);
       border-color: rgba(194, 118, 29, 0.28);
@@ -1039,7 +1113,9 @@ export function mount() {
     }
     .th-pm-pill.active { background: var(--pm-text); color: var(--pm-bg); border-color: transparent; }
     .th-pm-range { width: 100%; accent-color: var(--pm-text); cursor: pointer; }
-    .th-pm-icon-row { display: flex; gap: 5px; }
+    .th-pm-icon-row { display: flex; gap: 5px; align-items: center; }
+    .th-pm-icon-row .th-pm-mini-input { flex: 1; min-width: 0; }
+    .th-pm-icon-pick { flex: 0 0 auto; width: 30px; height: 30px; padding: 0; }
     .th-pm-mini-input {
       flex: 1; min-width: 0; font-size: 11px; padding: 4px 7px; border-radius: 7px;
       border: 1px solid var(--pm-border); background: var(--pm-card); color: var(--pm-text); outline: none;
@@ -1432,18 +1508,18 @@ export function mount() {
     .th-pm-snap-search-input {
       width: 100%; box-sizing: border-box;
       background: var(--pm-card); border: 1px solid var(--pm-border); color: var(--pm-text);
-      padding: 6px 26px 6px 10px; border-radius: 10px; outline: none; font-size: 12px; min-width: 0;
+      padding: 6px 28px 6px 10px; border-radius: 10px; outline: none; font-size: 12.5px; min-width: 0;
       font-family: inherit;
     }
     .th-pm-snap-search-input:focus { border-color: var(--pm-active-border); }
     .th-pm-snap-search-clear {
-      display: none; position: absolute; right: 5px;
-      width: 17px; height: 17px; border-radius: 50%; border: none; padding: 0;
+      display: none; position: absolute; right: 6px;
+      width: 18px; height: 18px; border-radius: 50%; border: none; padding: 0;
       background: var(--pm-hover); color: var(--pm-subtext);
       cursor: pointer; align-items: center; justify-content: center;
       transition: background 0.15s, color 0.15s, transform 0.15s;
     }
-    .th-pm-snap-search-clear svg { width: 9px; height: 9px; }
+    .th-pm-snap-search-clear svg { width: 11px; height: 11px; }
     .th-pm-snap-search-clear:hover { background: var(--pm-border); color: var(--pm-text); }
     .th-pm-snap-search-clear:active { transform: scale(0.9); }
     .th-pm-folder-plus { color: var(--pm-subtext); }
@@ -1701,7 +1777,7 @@ export function mount() {
           <div class="th-pm-logo">${ICONS.appleSolid}</div>
           <div class="th-pm-title-text">
             <div class="th-pm-title-main"><span>小熊猫的苹果</span><span class="th-pm-badge">1号</span></div>
-            <div class="th-pm-title-sub">Preset Manager<span class="th-pm-ver ${IS_FALLBACK ? 'is-warn' : (RUN_VER === 'dev' ? 'is-dev' : '')}" title="${IS_FALLBACK ? `脚本里写的是 ${REQ_VER}，但拉取失败，已自动回退到 ${RUN_VER}` : `当前运行版本 ${RUN_VER}`}">${RUN_VER}</span></div>
+            <div class="th-pm-title-sub">Preset Manager<span class="th-pm-ver ${IS_FALLBACK ? 'is-warn' : (RUN_VER === 'dev' ? 'is-dev' : '')}" title="${IS_FALLBACK ? `脚本里写的是 ${REQ_VER}，但拉取失败，已自动回退到 ${RUN_VER}；点击检测更新` : `当前运行版本 ${RUN_VER}；点击检测更新`}">${RUN_VER}</span></div>
           </div>
         </div>
         <div class="th-pm-actions">
@@ -1721,9 +1797,11 @@ export function mount() {
             <input type="range" class="th-pm-range" id="th-pm-opacity" min="0.1" max="1" step="0.05" value="${cfg.ballOpacity}" />
             <div class="th-pm-pop-title"><span>悬浮球大小</span><span id="th-pm-sz-val">${cfg.ballSize}px</span></div>
             <input type="range" class="th-pm-range" id="th-pm-ballsize" min="36" max="96" step="2" value="${cfg.ballSize}" />
-            <div class="th-pm-pop-title">自定义悬浮球图片链接</div>
+            <div class="th-pm-pop-title">自定义悬浮球图片</div>
             <div class="th-pm-icon-row">
               <input type="text" class="th-pm-mini-input" id="th-pm-icon-url" placeholder="粘贴图片直链（留空恢复默认）..." value="${cfg.customBallIcon || ''}" />
+              <button class="th-pm-mini-btn th-pm-icon-pick" id="th-pm-icon-pick" title="从本地选一张图（会缩到 256px 内，沿图片边沿显示，不套圆圈）">${ICONS.import || '＋'}</button>
+              <input type="file" id="th-pm-icon-file" accept="image/*" style="display:none" />
             </div>
           </div>
         </div>
@@ -1866,11 +1944,17 @@ export function mount() {
           <div class="th-pm-help-sec">
             <div class="th-pm-help-title">版本与更新</div>
             <div class="th-pm-help-sub">• 当前运行版本：</div>
-            <div class="th-pm-help-txt"><code>${RUN_VER}</code>${IS_FALLBACK ? `（脚本里写的是 <code>${REQ_VER}</code>，拉取失败，已自动回退）` : ''}</div>
+            <div class="th-pm-help-txt"><code>${RUN_VER}</code>${IS_FALLBACK ? `（脚本里写的是 <code>${REQ_VER}</code>，拉取失败，已自动回退）` : ''}
+              <button class="th-pm-batch-btn" id="th-pm-check-update" style="margin-left:8px;padding:3px 9px;font-size:11px;">检测更新</button>
+            </div>
             <div class="th-pm-help-sub">• 更新方法：</div>
             <div class="th-pm-help-txt">酒馆助手 → 脚本库 → 本脚本，把第一行的 <code>const VERSION = '...'</code> 整行替换成公告里给的版本号，保存后刷新酒馆。</div>
             <div class="th-pm-help-sub">• 更新失败会自愈：</div>
             <div class="th-pm-help-txt">版本号写错、或新版 tag 还没推上去时，会自动用回退版本启动，不会白屏；这种情况下标题右侧的版本号会变成橙色。</div>
+            <div class="th-pm-help-sub">• 检测更新：</div>
+            <div class="th-pm-help-txt">点标题右侧的版本号，或点上面的「检测更新」按钮，会去线上比对最新版本：有新版本会弹窗告诉你最新版号和要替换的那一行（点「确定」还能把新版本号复制走），已是最新则直接提示，不会改你任何设置。</div>
+            <div class="th-pm-help-sub">• 悬浮球图片：</div>
+            <div class="th-pm-help-txt">外观面板里可以填图片直链，也可以点右侧文件夹按钮「本地选图」直接选一张图（自动缩到 256px 以内再存，不会撑爆本地存储）。图片按原始比例、沿自身轮廓显示，不裁圆、不加底框。</div>
           </div>
 
           <div class="th-pm-help-sec">
@@ -1915,7 +1999,7 @@ export function mount() {
             <div class="th-pm-help-sub">• 优先级：</div>
             <div class="th-pm-help-txt"><b>聊天 &gt; 角色</b>。角色绑定给整套对话兜底；某个聊天想单独用别的快照，就给它单独绑聊天——哪怕角色绑的是快照1，这个聊天仍会用快照2；这个聊天没单独绑时才回落到角色的快照。</div>
             <div class="th-pm-help-sub">• 自动套用：</div>
-            <div class="th-pm-help-txt">绑定面板右上角「切聊天时自动套用」默认开启，切角色/切聊天后会自动还原快照（预设、条目与分组开关、正则与脚本、推理），和手动点「还原」等价。</div>
+            <div class="th-pm-help-txt">绑定面板右上角「切聊天时自动套用」默认开启。切角色 / 切聊天（包括点开一条旧聊天、新建聊天里的第一条消息）后，插件会先逐项比对当前状态与绑定快照——预设、条目开关、分组开关、预设正则、预设脚本、推理，只要有一项不符就自动还原，效果和手动点一次「还原」完全一致；酒馆自己异步切预设会晚几百毫秒，所以会在几秒内复查几轮，直到对齐为止，仍不齐会弹提示让你手动还原。</div>
             <div class="th-pm-help-sub">• 绑定清单：</div>
             <div class="th-pm-help-txt">「按对象」看每个角色/聊天绑了哪份快照；「按快照」可以一层层展开文件夹，看某份快照被哪些角色和聊天用过。快照被删掉时，指向它的绑定会一起清掉，不会悄悄退化成「只切预设」。</div>
           </div>
@@ -3165,8 +3249,52 @@ export function mount() {
     saveCfg(cfg); applyBallStyle();
   });
   winEl.querySelector('#th-pm-icon-url').addEventListener('change', (e) => {
-    cfg.customBallIcon = e.target.value.trim(); saveCfg(cfg); resolveBallIcon(cfg, ball); showToast('悬浮球图标已更新', 'success');
+    const v = e.target.value.trim();
+    if (v && /freeimage\.host\/account|imgur\.com\/a\/|postimg\.cc\/image\//i.test(v)) {
+      return showToast('这看起来是网页地址，不是图片直链；请右键图片「复制图片地址」再粘贴', 'error');
+    }
+    cfg.customBallIcon = v; saveCfg(cfg); resolveBallIcon(cfg, ball);
+    showToast(v ? '悬浮球图标已更新' : '已恢复默认图标', 'success');
   });
+
+  /* 本地选图：缩到 256px 内再存 dataURL，既清晰又不会把 localStorage 撑爆；显示时不裁剪、不套圆圈 */
+  winEl.querySelector('#th-pm-icon-pick').addEventListener('click', () => winEl.querySelector('#th-pm-icon-file').click());
+  winEl.querySelector('#th-pm-icon-file').addEventListener('change', e => {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const max = 256;
+        const scale = Math.min(1, max / Math.max(img.width, img.height));
+        const w = Math.max(1, Math.round(img.width * scale));
+        const h = Math.max(1, Math.round(img.height * scale));
+        const cv = doc.createElement('canvas');
+        cv.width = w; cv.height = h;
+        cv.getContext('2d').drawImage(img, 0, 0, w, h);
+        let dataUrl = '';
+        try { dataUrl = cv.toDataURL('image/png'); } catch { dataUrl = reader.result; }
+        if (dataUrl.length > 900000) return showToast('图片太大了，换一张小一点的（建议 512px 以内）', 'error');
+        cfg.customBallIcon = dataUrl;
+        if (!saveCfg(cfg)) { cfg.customBallIcon = ''; return showToast('图片太大存不下，换一张小一点的', 'error'); }
+        winEl.querySelector('#th-pm-icon-url').value = '';
+        resolveBallIcon(cfg, ball);
+        showToast('悬浮球图片已更新', 'success');
+      };
+      img.onerror = () => showToast('这张图片读不出来，换一张试试', 'error');
+      img.src = reader.result;
+    };
+    reader.onerror = () => showToast('读取图片失败', 'error');
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  });
+
+  /* 检测更新：标题栏版本号可点，帮助里也有一个入口 */
+  const verChip = winEl.querySelector('.th-pm-ver');
+  if (verChip) verChip.addEventListener('click', () => { checkUpdate().catch(() => showToast('检查更新失败，稍后再试', 'error')); });
+  const helpCheckBtn = winEl.querySelector('#th-pm-check-update');
+  if (helpCheckBtn) helpCheckBtn.addEventListener('click', () => { checkUpdate().catch(() => showToast('检查更新失败，稍后再试', 'error')); });
 
   winEl.querySelector('#th-pm-add-folder').addEventListener('click', async () => {
     const input = await showPrompt('新建文件夹', '', '输入文件夹名称（预设区为单层分类，不支持 / 多级）');
