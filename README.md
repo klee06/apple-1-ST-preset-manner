@@ -1,0 +1,81 @@
+# 小熊猫的🍎1号 · 预设管理器
+
+SillyTavern 预设管理器（酒馆助手脚本）。基于 [tavern_helper_template](https://github.com/StageDog/tavern_helper_template) 的工程化版本，可本地实时调试、可打包分发给朋友。
+
+当前版本：**v1.2.0**
+
+## 能做什么
+
+- **多级文件夹分组**：任意层级，如 `古代 / 战斗 / 嘻嘻哈哈老师`；`＋ 文件夹` 里输入 `A/B/C` 可一次建多层，分组头上的 `＋` 直接在它下面建子文件夹。
+- **推理预设按预设独立绑定**：`预设1 → 思维链1`、`预设2 → 思维链2` 互不干扰。编辑非当前预设的绑定只会记录，不会把当前正在用的推理预设切走。
+- **角色 / 聊天绑定预设**：切到某个角色或某个聊天时自动套用对应预设，**聊天优先于角色**。绑定页可切「按对象 / 按快照」两种视图；按快照视图会按快照文件夹层层展开，看到每个快照被绑到了哪个角色、哪个聊天。
+- **快照库**：把「当前预设 + 推理预设 + 正则开关 + 脚本开关」整体定格。快照可放多级文件夹、可批量选择后移动 / 删除、可一键还原，也可「绑到当前聊天」。
+- **界面**：圆润品牌区（站酷快乐体子集内联）、三标签（预设 / 绑定 / 快照）、卡片式布局、深浅色主题。
+
+## 目录结构
+
+```
+预设管理器/
+├─ src/预设管理器/
+│  ├─ index.js          # 主脚本：悬浮球、窗口、分组、拖拽、推理绑定
+│  ├─ features.js       # 扩展：角色/聊天绑定、快照库、绑定树
+│  └─ brand.woff2       # 品牌字体子集（构建时已内联进 CSS）
+├─ tools/
+│  ├─ serve.mjs         # 本地静态服务（5500），给酒馆助手实时监听用
+│  ├─ preview.html      # 假酒馆上下文的预览页，不接酒馆也能调 UI
+│  └─ make-release.mjs  # 生成离线单文件 JSON
+├─ 导入到酒馆/
+│  ├─ 预设管理器-实时修改.json       # 开发用：每次刷新从 localhost:5500 拉最新代码
+│  └─ 预设管理器-v1.2.0-离线版.json  # 分发用：自带全部代码，导入即用
+├─ 存档/                 # 旧版 v1.1 脚本备份
+├─ dist/                 # 构建产物（不入库）
+└─ 酒馆助手脚本-小熊猫的🍎1号-预设管理器v1.1.json  # 最初的单文件版本
+```
+
+## 开发流程
+
+```powershell
+pnpm install          # 首次
+pnpm watch            # 监听 src，产物写 dist/预设管理器/index.js，并在 6621 端口推送更新
+pnpm serve            # 另开一个终端，静态服务 5500（CORS 已放开）
+```
+
+1. 酒馆里导入 `导入到酒馆/预设管理器-实时修改.json`（只需一次）。
+2. 酒馆助手脚本设置里打开「实时监听」。
+3. 改代码 → 保存 → 酒馆自动重载脚本，不用反复导入。
+4. 不接酒馆时，直接打开 <http://localhost:5500/tools/preview.html> 调界面。
+
+## 发版流程
+
+```powershell
+# 1. 改 package.json 里的 version
+pnpm release          # 生产构建 + 生成 导入到酒馆/预设管理器-v<版本>-离线版.json
+```
+
+把生成的 JSON 发给朋友（或传到 GitHub，让他们下载 raw 文件导入）。离线版把代码 base64 打包后用 Blob URL `import()`，不依赖本地服务。
+
+## 数据存放
+
+都在酒馆页面的 `localStorage`：
+
+- `th_preset_manager_folders_v6`：文件夹、映射、推理绑定、角色/聊天绑定、快照
+- `th_preset_manager_cfg_v6`：主题、悬浮球外观等
+
+数据结构 `schema: 7`，旧 v5 键会自动兼容读取。
+
+## 推到 GitHub
+
+```powershell
+git init -b main      # 若还没初始化
+git add -A
+git commit -m "feat: v1.2 多级分组 / 绑定树 / 快照库 / 新品牌区"
+git remote add origin https://github.com/<你的账号>/<仓库名>.git
+git push -u origin main
+```
+
+仓库里不要提交 `node_modules` 和 `dist`（已在 `.gitignore`）；别人克隆后 `pnpm install && pnpm build` 即可。
+
+## 已知限制
+
+- 正则 / 脚本开关的读写依赖酒馆助手的 `getTavernRegexes`、`updateTavernRegexesWith`、`getScriptTrees`、`updateScriptTreesWith`。版本较旧时快照只能记录预设与推理预设，界面不显示「正则 x/y」「脚本 x/y」徽标。
+- 快照里保存的预设本体超过 160KB 时会跳过本体（避免 localStorage 超限），只记录预设名与开关状态。

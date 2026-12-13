@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>预设管理器 · 本地预览</title>
+<style>
+  html, body { margin: 0; height: 100%; }
+  body {
+    font-family: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+    background:
+      radial-gradient(1200px 600px at 20% -10%, #dbeafe 0%, transparent 60%),
+      radial-gradient(900px 500px at 110% 10%, #fce7f3 0%, transparent 55%),
+      #f6f7fb;
+    color: #27272a;
+  }
+  .hint {
+    position: fixed; left: 24px; top: 22px; max-width: 340px;
+    font-size: 12px; line-height: 1.8; color: #71717a;
+  }
+  .hint b { color: #27272a; }
+</style>
+</head>
+<body>
+<div class="hint">
+  <b>本地预览</b><br />
+  这是假酒馆上下文，只用来验证界面与交互，不会读写真实预设。<br />
+  左下角悬浮球点开即为管理器。
+</div>
+
+<script>
+// —— 极简假上下文，够让脚本挂载起来 ——
+const presetNames = ['预设 · 日常', '预设 · 剧情', '预设 · 战斗', '预设 · 测试'];
+const fakeCtx = {
+  characters: [{ name: '测试角色', avatar: 'test.png' }],
+  characterId: 0,
+  getCurrentChatId: () => '测试角色 - 2026-12-13',
+  eventSource: { on() {}, removeListener() {} },
+  eventTypes: {},
+  extensionSettings: {},
+  getRequestHeaders: () => ({ 'Content-Type': 'application/json' }),
+  getPresetManager: () => null,
+};
+window.SillyTavern = { getContext: () => fakeCtx };
+
+// 假的原生预设下拉，脚本靠它读名字/切预设
+const sel = document.createElement('select');
+sel.id = 'settings_preset_openai';
+presetNames.forEach((n, i) => {
+  const o = document.createElement('option');
+  o.value = String(i); o.textContent = n;
+  sel.appendChild(o);
+});
+sel.style.cssText = 'position:fixed;left:-9999px;';
+document.body.appendChild(sel);
+</script>
+
+<script type="module">
+  try {
+    await import('/dist/预设管理器/index.js');
+    console.log('[preview] mounted');
+  } catch (e) {
+    console.error('[preview] mount failed', e);
+    const d = document.createElement('pre');
+    d.style.cssText = 'position:fixed;left:24px;bottom:24px;max-width:80vw;color:#b91c1c;font-size:12px;white-space:pre-wrap';
+    d.textContent = '挂载失败：' + (e && e.stack || e);
+    document.body.appendChild(d);
+  }
+</script>
+</body>
+</html>
