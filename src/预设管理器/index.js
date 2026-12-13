@@ -333,10 +333,18 @@ export function mount() {
     const select = getSelectEl();
     if (!select) return;
     const opt = Array.from(select.options).find(o => o.text.trim() === name);
-    if (opt && select.value !== opt.value) {
-      select.value = opt.value;
+    if (!opt) return;
+    const pm = getPresetManager();
+    const prev = select.value;
+    select.value = opt.value;
+    /* 走酒馆自己的 selectPreset：它会等 preset 应用完（OAI_PRESET_CHANGED_AFTER / PRESET_CHANGED），
+       这样后面的酒馆助手脚本作用域、百宝箱分组都已经切到目标预设，不会写到上一个预设身上 */
+    try {
+      if (pm && typeof pm.selectPreset === 'function') { await pm.selectPreset(opt.value); return; }
+    } catch {}
+    if (prev !== opt.value) {
       select.dispatchEvent(new Event('change', { bubbles: true }));
-      if (win.$) win.$(select).val(opt.value).trigger('change');
+      if (win.$) win.$(select).trigger('change');
     }
   }
 
@@ -1915,13 +1923,15 @@ export function mount() {
           <div class="th-pm-help-sec">
             <div class="th-pm-help-title">5. 快照库（含多级文件夹）</div>
             <div class="th-pm-help-sub">• 快照里存了什么：</div>
-            <div class="th-pm-help-txt">当前预设（含条目本体，过大时只记开关）、<b>每条预设条目的开关</b>、<b>酒馆助手的条目分组及各组开关</b>、推理格式化预设、正则条目开关、酒馆助手脚本开关，以及当时的角色与聊天。</div>
+            <div class="th-pm-help-txt">当前预设（含条目本体，过大时只记开关）、<b>每条预设条目的开关</b>、<b>酒馆助手的条目分组及各组开关</b>、推理格式化预设、<b>预设正则</b>与<b>预设脚本</b>的开关，以及当时的角色与聊天。</div>
+            <div class="th-pm-help-sub">• 只记「跟着预设走」的那部分：</div>
+            <div class="th-pm-help-txt">正则和脚本有全局、角色、预设三种作用域。<b>快照只记录预设作用域</b>（挂在预设身上的那部分），全局和角色作用域是所有预设、所有聊天共用的，不采集也不还原——这样还原一份快照绝不会顺带改到别的预设或别的角色。卡片上的「预设正则 1/2」「预设脚本 1/2」就是这份记录。</div>
             <div class="th-pm-help-sub">• 条目与分组：</div>
-            <div class="th-pm-help-txt">用酒馆助手给预设条目分了组（整组可以一键开关）的，快照会把分组名单和每组开/关一起记下来；还原时只改「开关」和「分组状态」，不动提示词内容、顺序和其它参数。卡片上的「条目 8/12」「分组 5 · 2 关」就是这份记录。没装分组插件、预设里原本也没有分组字段的，还原时会自动跳过分组写回，只还原条目开关，不会往预设里塞陌生字段。</div>
+            <div class="th-pm-help-txt">用酒馆助手给预设条目分了组（整组可以一键开关）的，快照会把分组名单和每组开/关一起记下来；还原时只改「开关」和「分组状态」，不动提示词内容、顺序和其它参数。卡片上的「条目 8/12」「分组 5 · 2 关」就是这份记录。采集和还原都走酒馆正在用的实时数据，所以刚在界面上开关完、还没手动保存的分组状态也能记住；预设里原本没有分组字段的，还原时不会凭空塞一个陌生字段进去。</div>
             <div class="th-pm-help-sub">• 多级分类：</div>
             <div class="th-pm-help-txt">快照区可以任意建多级文件夹（如 <code>古代 / 战斗 / 嘻嘻哈哈老师</code>）。进入某一层后，点文件夹卡上的 <b>＋</b> 就是在它下面建子文件夹；面包屑上的 <b>⌄</b> 可以跨级跳，也能「在此新建文件夹」。删除文件夹只会把里面的快照上移，不会删快照。</div>
             <div class="th-pm-help-sub">• 还原与绑定：</div>
-            <div class="th-pm-help-txt">「还原」会切到快照里的预设，并把条目/分组开关、正则/脚本/推理一起恢复；「绑到当前聊天 / 绑到当前角色」让对象一进来就直接用这套状态。搜索框有字时右侧会出现一键清空。</div>
+            <div class="th-pm-help-txt">「还原」会切到快照里的预设，并把条目/分组开关、预设正则/预设脚本/推理一起恢复（全局与角色作用域不碰）；「绑到当前聊天 / 绑到当前角色」让对象一进来就直接用这套状态。搜索框有字时右侧会出现一键清空。</div>
           </div>
 
           <div class="th-pm-dc-btns">

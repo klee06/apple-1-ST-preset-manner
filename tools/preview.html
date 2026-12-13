@@ -76,7 +76,10 @@ const regexStore = {
     { id: 'rg2', script_name: '正则B', enabled: false },
   ],
   character: [{ id: 'rc1', script_name: '角色正则', enabled: true }],
-  preset: [{ id: 'rp1', script_name: '预设正则', enabled: true }],
+  preset: [
+    { id: 'rp1', script_name: '预设正则A', enabled: true },
+    { id: 'rp2', script_name: '预设正则B', enabled: false },
+  ],
 };
 const mkScript = (id, name, enabled) => ({
   type: 'script', id, name, enabled, content: '', info: '',
@@ -88,7 +91,10 @@ const scriptStore = {
     { type: 'folder', id: 'sf1', name: '分组', enabled: true, icon: '', color: '', scripts: [mkScript('sg2', '脚本B', false)] },
   ],
   character: [],
-  preset: [],
+  preset: [
+    mkScript('sp1', '预设脚本A', true),
+    mkScript('sp2', '预设脚本B', false),
+  ],
 };
 
 const clone = v => JSON.parse(JSON.stringify(v));
@@ -172,6 +178,14 @@ const fakeCtx = {
   getRequestHeaders: () => ({ 'Content-Type': 'application/json' }),
   getPresetManager(api) { return api === 'reasoning' ? reasoningPM : mainPM; },
 };
+/* 实时预设（酒馆内存里正在用的那份）：和 presetStore 里当前预算是同一个对象，
+   模拟「百宝箱分组、条目勾选先落在实时数据里」 */
+Object.defineProperty(fakeCtx, 'chatCompletionSettings', {
+  get() {
+    const name = (selMain.options[selMain.selectedIndex] || {}).text || '';
+    return presetStore[name.trim()] || {};
+  },
+});
 window.SillyTavern = { getContext: () => fakeCtx };
 
 const appliedLog = [];
@@ -233,6 +247,20 @@ window.__t = {
     const on = [];
     Object.values(regexStore).flat().forEach(r => r.enabled && on.push(r.id));
     Object.values(scriptStore).flatMap(t => t.type === 'folder' ? t.scripts : [t]).forEach(s => s.enabled && on.push(s.id));
+    return on.sort();
+  },
+  /* 只看预设作用域（快照该记录的那一份） */
+  presetOn() {
+    const on = [];
+    (regexStore.preset || []).forEach(r => r.enabled && on.push(r.id));
+    (scriptStore.preset || []).flatMap(t => t.type === 'folder' ? t.scripts : [t]).forEach(s => s.enabled && on.push(s.id));
+    return on.sort();
+  },
+  /* 全局作用域（快照绝不能碰的那一份） */
+  globalOn() {
+    const on = [];
+    (regexStore.global || []).forEach(r => r.enabled && on.push(r.id));
+    (scriptStore.global || []).flatMap(t => t.type === 'folder' ? t.scripts : [t]).forEach(s => s.enabled && on.push(s.id));
     return on.sort();
   },
   /* 预设条目 / 分组（沙箱） */
@@ -397,13 +425,14 @@ async function t2() {
 }
 
 async function t3() {
-  const out = { name: 'T3 快照记录并还原本体/正则/脚本/推理' };
+  const out = { name: 'T3 快照只记录预设作用域并还原（全局不受影响）' };
   await ensureOpen();
   __t.setPreset('预设 · 战斗');
   __t.setReason('推理 · 剧情');
-  __t.setRegex('rg1', false); __t.setRegex('rg2', true);
-  __t.setScript('sg1', false); __t.setScript('sg2', true);
-  out.stateAtCapture = __t.on();
+  __t.setRegex('rp1', false); __t.setRegex('rp2', true);
+  __t.setScript('sp1', false); __t.setScript('sp2', true);
+  out.presetAtCapture = __t.presetOn();
+  out.globalAtCapture = __t.globalOn();
 
   click($('[data-tab="snap"]'));
   await wait(250);
@@ -412,18 +441,26 @@ async function t3() {
   await wait(450);
   const card = snapCard('快照A');
   out.cardMeta = card ? card.querySelector('.th-pm-snap-meta').textContent.replace(/\s+/g, ' ').trim() : 'missing';
+  out.metaHasScopeLabel = /预设正则/.test(out.cardMeta) && /预设脚本/.test(out.cardMeta);
 
-  __t.setRegex('rg1', true); __t.setRegex('rg2', false);
-  __t.setScript('sg1', true); __t.setScript('sg2', false);
-  out.stateBeforeRestore = __t.on();
+  // 打乱预设作用域；同时改动全局，验证还原时全局一根手指都不碰
+  __t.setRegex('rp1', true); __t.setRegex('rp2', false);
+  __t.setScript('sp1', true); __t.setScript('sp2', false);
+  __t.setRegex('rg1', false); __t.setRegex('rg2', true);
+  __t.setScript('sg1', false); __t.setScript('sg2', true);
+  out.globalScrambled = __t.globalOn();
 
   click(card.querySelector('[data-act="apply"]'));
   await confirmOk();
-  await wait(600);
-  out.stateAfterRestore = __t.on();
+  await wait(900);
+  out.presetAfterRestore = __t.presetOn();
+  out.globalAfterRestore = __t.globalOn();
   out.reasonAfterRestore = __t.curReason();
-  out.presetAfterRestore = __t.cur();
-  out.pass = JSON.stringify(out.stateAfterRestore) === JSON.stringify(out.stateAtCapture) && out.reasonAfterRestore === '推理 · 剧情';
+  out.presetAfterRestoreName = __t.cur();
+  out.pass =
+    JSON.stringify(out.presetAfterRestore) === JSON.stringify(out.presetAtCapture) &&
+    JSON.stringify(out.globalAfterRestore) === JSON.stringify(out.globalScrambled) &&
+    out.reasonAfterRestore === '推理 · 剧情';
   return out;
 }
 
@@ -593,31 +630,29 @@ async function applySnapByName(name) {
 }
 
 async function t8() {
-  const out = { name: 'T8 未装百宝箱时跳过分组字段' };
+  const out = { name: 'T8 百宝箱分组：有分组就写回，无分组不塞字段' };
   await ensureOpen();
   __t.setPreset('预设 · 战斗');
   await wait(250);
   await newSnapshot('T8组');
 
-  // 模拟：这个预设的分组被清掉，且本机没装分组插件
+  // 模拟：百宝箱把分组字段清掉（或快照还原到另一台机器），此时没有任何安装标记也必须写回去
   delete presetStore['预设 · 战斗'].extensions.baibaiToolkit;
   await applySnapByName('T8组');
-
   const ex1 = __t.presetData('预设 · 战斗').extensions || {};
-  out.skippedGroupField = !ex1.baibaiToolkit;
-  out.entriesAfterSkip = __t.entryFlags('预设 · 战斗');
+  out.writtenWithoutMarker = !!(ex1.baibaiToolkit && ex1.baibaiToolkit.presetPromptGroups);
+  out.groupFlagsAfter = __t.groupFlags('预设 · 战斗');
 
-  // 再模拟：装了百宝箱，同样一份快照应该把分组写回去
-  window.__baiBaiToolkitExtensionInstalled = {};
-  await applySnapByName('T8组');
-  const ex2 = __t.presetData('预设 · 战斗').extensions || {};
-  out.writtenWhenInstalled = !!(ex2.baibaiToolkit && ex2.baibaiToolkit.presetPromptGroups);
+  // 反过来：预设本来就没有分组，快照里也没有，还原后不该凭空多出一个 baibaiToolkit 字段
+  __t.setPreset('预设 · 测试');
+  await wait(250);
+  await newSnapshot('T8无组');
+  delete presetStore['预设 · 测试'].extensions;
+  await applySnapByName('T8无组');
+  const ex2 = __t.presetData('预设 · 测试').extensions || {};
+  out.noDirtyField = !ex2.baibaiToolkit;
 
-  out.pass =
-    out.skippedGroupField &&
-    out.entriesAfterSkip.nsfw === false &&
-    out.entriesAfterSkip.worldInfoBefore === false &&
-    out.writtenWhenInstalled;
+  out.pass = out.writtenWithoutMarker && out.groupFlagsAfter['战斗描写'] === false && out.noDirtyField;
   return out;
 }
 

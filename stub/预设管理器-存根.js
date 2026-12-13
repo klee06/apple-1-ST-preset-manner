@@ -1,7 +1,7 @@
 // 小熊猫的🍎1号 · 预设管理器 启动器  (loader rev 2)
 // ⚠️ 更新：只改下面这一行的版本号（例如 v1.2.1 → v1.2.2），把整行换成公告给的那行，其他一个字都别动
-const VERSION = 'v1.3.2';
-const FALLBACK = 'v1.3.1'; // VERSION 拉不到时自动回退到这个版本，别改
+const VERSION = 'v1.3.3';
+const FALLBACK = 'v1.3.2'; // VERSION 拉不到时自动回退到这个版本，别改
 
 const REPO = 'klee06/apple-1-ST-preset-manner';
 const FILE = 'dist/' + encodeURI('预设管理器') + '/index.js';

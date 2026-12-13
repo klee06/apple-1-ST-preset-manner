@@ -6,16 +6,10 @@
  * 通过 mountFeatures(ctx) 挂载，ctx 由 index.js 注入，避免和主脚本的闭包互相依赖。
  */
 
-const REGEX_SCOPES = [
-  ['global', '全局正则'],
-  ['character', '角色卡正则'],
-  ['preset', '预设正则'],
-];
-const SCRIPT_SCOPES = [
-  ['global', '全局脚本'],
-  ['preset', '预设脚本'],
-  ['character', '角色脚本'],
-];
+/* 快照只记录「跟着这个预设走」的作用域：预设正则 / 预设脚本。
+   全局、角色作用域是所有预设、所有聊天共用的，进快照就会连带影响别的功能，所以一律不采集、不还原。 */
+const REGEX_SCOPES = [['preset', '预设正则']];
+const SCRIPT_SCOPES = [['preset', '预设脚本']];
 
 const uid = () => `s${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 const esc = (s) =>
@@ -199,7 +193,8 @@ export function mountFeatures(ctx) {
     return out;
   }
 
-  async function applyRegexState(state) {
+  /* 预设作用域的正则挂在预设身上，写回时必须带 name，否则只会改到「当前内存」而不会落进预设 */
+  async function applyRegexState(state, presetName) {
     if (!state) return 0;
     let n = 0;
     for (const [type] of REGEX_SCOPES) {
@@ -209,11 +204,12 @@ export function mountFeatures(ctx) {
       if (!upd) continue;
       const want = {};
       list.forEach(r => { if (r && r.id) want[r.id] = !!r.enabled; });
+      const opt = presetName ? { type, name: presetName } : { type };
       try {
         await upd(regexes => {
           (regexes || []).forEach(r => { if (r && r.id in want && r.enabled !== want[r.id]) { r.enabled = want[r.id]; n++; } });
           return regexes;
-        }, { type });
+        }, opt);
       } catch (e) { console.warn('[预设管理器] 正则还原失败', type, e); }
     }
     return n;
@@ -253,32 +249,33 @@ export function mountFeatures(ctx) {
     return g && typeof g === 'object' ? g : null;
   }
 
-  /* 页面里有没有装酒馆助手「百宝箱」这类分组插件：装了才允许往预设里写分组字段，
-     否则给没装的人还原一份带分组的快照时会塞进一段没人认识的脏数据。 */
-  function isBaibaiInstalled() {
-    const probes = [
-      () => win.__baiBaiToolkitExtensionInstalled,
-      () => localWin.__baiBaiToolkitExtensionInstalled,
-      () => { const c = ctx.getSTContext(); return c && c.extensionSettings && c.extensionSettings.baiBaiToolkit; },
-      () => { const d = win.document; return d && d.querySelector('.bai-bai-preset-prompt-actions, #baiBaiToolkit_settings'); },
-    ];
-    for (const fn of probes) {
-      try { if (fn()) return true; } catch {}
-    }
-    return false;
+  /* 当前预设的「实时」数据（酒馆内存里正在用的那份）。
+     百宝箱的分组开关、条目勾选往往只先落到这份实时数据里，等保存才进预设本体；
+     采集/还原都以它为准，才不会拿到一份旧数据。 */
+  function getLivePreset() {
+    try {
+      const st = ctx.getSTContext();
+      const live = st && st.chatCompletionSettings;
+      return live && typeof live === 'object' ? live : null;
+    } catch { return null; }
+  }
+  function isCurrentPreset(presetName) {
+    try { return !!presetName && ctx.getCurrentPresetName() === presetName; } catch { return false; }
   }
 
-  function capturePromptState(presetData) {
+  function capturePromptState(presetData, presetName) {
     if (!presetData || typeof presetData !== 'object') return null;
-    const promptOrder = Array.isArray(presetData.prompt_order)
-      ? presetData.prompt_order.map(e => ({
+    const live = isCurrentPreset(presetName) ? getLivePreset() : null;
+    const src = (live && Array.isArray(live.prompt_order) ? live : presetData);
+    const promptOrder = Array.isArray(src.prompt_order)
+      ? src.prompt_order.map(e => ({
         character_id: e && e.character_id != null ? e.character_id : '',
         order: (Array.isArray(e && e.order) ? e.order : [])
           .filter(o => o && o.identifier)
           .map(o => ({ identifier: o.identifier, enabled: o.enabled !== false })),
       }))
       : [];
-    const groups = readBaibaiGroups(presetData);
+    const groups = readBaibaiGroups(src) || readBaibaiGroups(presetData);
     if (!promptOrder.length && !groups) return null;
     return {
       promptOrder,
@@ -303,9 +300,14 @@ export function mountFeatures(ctx) {
     if (!cur) return res;
     let changed = false;
 
-    if (Array.isArray(cur.prompt_order) && Array.isArray(state.promptOrder)) {
+    const livePreset = isCurrentPreset(presetName) ? getLivePreset() : null;
+    let liveTouched = false;
+
+    const applyEntries = orderArr => {
+      if (!Array.isArray(orderArr) || !Array.isArray(state.promptOrder)) return 0;
+      let n = 0;
       const savedByChar = new Map(state.promptOrder.map(e => [String(e.character_id), e]));
-      cur.prompt_order.forEach(entry => {
+      orderArr.forEach(entry => {
         const saved = savedByChar.get(String(entry && entry.character_id));
         if (!saved) return;
         const want = new Map((saved.order || []).map(o => [o.identifier, o.enabled]));
@@ -314,31 +316,39 @@ export function mountFeatures(ctx) {
           const flag = want.get(o.identifier);
           if ((o.enabled !== false) !== flag) {
             o.enabled = flag;
-            res.entries++;
-            changed = true;
+            n++;
           }
         });
       });
+      return n;
+    };
+
+    const n1 = applyEntries(cur.prompt_order);
+    if (n1) { res.entries += n1; changed = true; }
+    if (livePreset) {
+      const n2 = applyEntries(livePreset.prompt_order);
+      if (n2) liveTouched = true;
     }
 
     if (state.groups && Array.isArray(state.groups.groups) && state.groups.groups.length) {
       const next = JSON.parse(JSON.stringify(state.groups));
       cur.extensions = (cur.extensions && typeof cur.extensions === 'object') ? cur.extensions : {};
       const bag = (cur.extensions.baibaiToolkit && typeof cur.extensions.baibaiToolkit === 'object') ? cur.extensions.baibaiToolkit : {};
-      const hasField = !!bag.presetPromptGroups;
-      if (!hasField && !isBaibaiInstalled()) {
-        /* 目标预设本来就没分组、本机也没装分组插件：整段跳过，不往人家预设里写陌生字段 */
-        res.groupsSkipped = true;
-        console.info('[预设管理器] 本机未检测到百宝箱分组插件，已跳过分组写回，只还原条目开关');
-      } else {
-        if (JSON.stringify(bag.presetPromptGroups || null) !== JSON.stringify(next)) {
-          bag.presetPromptGroups = next;
-          cur.extensions.baibaiToolkit = bag;
-          changed = true;
-        }
-        res.groupsTotal = next.groups.length;
-        res.groups = next.groups.filter(g => g && g.enabled === false).length;
+      if (JSON.stringify(bag.presetPromptGroups || null) !== JSON.stringify(next)) {
+        bag.presetPromptGroups = next;
+        cur.extensions.baibaiToolkit = bag;
+        changed = true;
       }
+      /* 百宝箱的分组是「实时读」的：只写文件、不同步到正在用的内存，界面和生成都还是旧分组 */
+      if (livePreset) {
+        livePreset.extensions = (livePreset.extensions && typeof livePreset.extensions === 'object') ? livePreset.extensions : {};
+        const liveBag = (livePreset.extensions.baibaiToolkit && typeof livePreset.extensions.baibaiToolkit === 'object') ? livePreset.extensions.baibaiToolkit : {};
+        liveBag.presetPromptGroups = JSON.parse(JSON.stringify(next));
+        livePreset.extensions.baibaiToolkit = liveBag;
+        liveTouched = true;
+      }
+      res.groupsTotal = next.groups.length;
+      res.groups = next.groups.filter(g => g && g.enabled === false).length;
     }
 
     if (changed) {
@@ -346,6 +356,9 @@ export function mountFeatures(ctx) {
       if (ok && typeof ctx.refreshPresetLive === 'function') {
         try { await ctx.refreshPresetLive(); } catch (e) { console.warn('[预设管理器] 刷新预设失败', e); }
       }
+    } else if (liveTouched && typeof ctx.refreshPresetLive === 'function') {
+      /* 只补齐了实时内存（存量预设本来就和快照一致），也要让界面重画一次 */
+      try { await ctx.refreshPresetLive(); } catch {}
     }
     return res;
   }
@@ -366,7 +379,7 @@ export function mountFeatures(ctx) {
       const cur = ctx.getCurrentPresetName();
       if (cur !== snap.preset) await ctx.switchPreset(snap.preset);
     }
-    const rn = await applyRegexState(snap.regex);
+    const rn = await applyRegexState(snap.regex, snap.preset);
     const sn = applyScriptState(snap.scripts);
     let promptTip = '';
     if (snap.promptState && snap.preset) {
@@ -380,7 +393,7 @@ export function mountFeatures(ctx) {
       if (ok) reasonTip = `，推理「${snap.reasoning}」`;
     }
     if (!opt.silent) {
-      showToast(`已还原快照「${snap.name}」：正则 ${rn} 项、脚本 ${sn} 项${promptTip}${reasonTip}`, 'success');
+      showToast(`已还原快照「${snap.name}」：预设正则 ${rn} 项、预设脚本 ${sn} 项${promptTip}${reasonTip}`, 'success');
     }
     renderBinding();
     return true;
@@ -405,7 +418,7 @@ export function mountFeatures(ctx) {
       createdAt: Date.now(),
       preset,
       presetData: body,
-      promptState: capturePromptState(presetData),
+      promptState: capturePromptState(presetData, preset),
       reasoning: currentReasoningName(),
       regex: captureRegex(),
       scripts: captureScripts(),
@@ -742,8 +755,8 @@ export function mountFeatures(ctx) {
           ${s.reasoning ? `<span class="th-pm-chip">推理 ${esc(s.reasoning)}</span>` : ''}
           ${psum.total ? `<span class="th-pm-chip" title="预设条目：共 ${psum.total} 条，快照中 ${psum.off} 条是关的">条目 ${psum.total - psum.off}/${psum.total}</span>` : ''}
           ${psum.groups ? `<span class="th-pm-chip ${psum.groupsOff ? 'is-warn' : ''}" title="酒馆助手条目分组：共 ${psum.groups} 组，快照中 ${psum.groupsOff} 组是关的">分组 ${psum.groups}${psum.groupsOff ? ` · ${psum.groupsOff} 关` : ''}</span>` : ''}
-          ${rx.length ? `<span class="th-pm-chip">正则 ${rxOn}/${rx.length}</span>` : ''}
-          ${sc.length ? `<span class="th-pm-chip">脚本 ${scOn}/${sc.length}</span>` : ''}
+          ${rx.length ? `<span class="th-pm-chip" title="只记录随预设走的「预设正则」，全局 / 角色正则不进快照">预设正则 ${rxOn}/${rx.length}</span>` : ''}
+          ${sc.length ? `<span class="th-pm-chip" title="只记录随预设走的「预设脚本」，全局 / 角色脚本不进快照">预设脚本 ${scOn}/${sc.length}</span>` : ''}
         </div>
         <div class="th-pm-snap-ops">
           <button class="th-pm-batch-btn" data-act="apply">还原</button>
@@ -891,7 +904,7 @@ export function mountFeatures(ctx) {
           const act = btn.dataset.act;
           closeCardMenus();
           if (act === 'apply') {
-            const ok = await showConfirm('还原快照', `将切换到预设「${s.preset}」并还原正则/脚本开关状态，确定继续？`);
+            const ok = await showConfirm('还原快照', `将切换到预设「${s.preset}」，并还原条目 / 分组开关与预设正则、预设脚本状态，确定继续？`);
             if (ok) await applySnapshot(s, { restoreBody: false });
           } else if (act === 'bindchat') {
             const info = getCurrentInfoSafe();
