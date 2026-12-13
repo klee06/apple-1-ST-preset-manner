@@ -340,6 +340,23 @@ export function mount() {
     }
   }
 
+  /* 让酒馆把「当前预设」重新应用一遍：
+     - 内存里的 preset 数据已被改过（syncPresetAddToMemory）
+     - 触发 change → OAI_PRESET_CHANGED_BEFORE/AFTER → promptManager 重载条目、酒馆助手分组重载、界面刷新 */
+  async function refreshPresetLive() {
+    const select = getSelectEl();
+    if (!select) return false;
+    const pm = getPresetManager();
+    try {
+      if (pm && typeof pm.selectPreset === 'function') { await pm.selectPreset(select.value); return true; }
+    } catch {}
+    try {
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+      if (win.$) win.$(select).trigger('change');
+      return true;
+    } catch { return false; }
+  }
+
   async function ensureKeepActivePreset(activeBefore) {
     if (activeBefore && getCurrentPresetName() !== activeBefore) {
       await switchPreset(activeBefore);
@@ -1335,6 +1352,7 @@ export function mount() {
       border: 1px solid var(--pm-border); color: var(--pm-subtext); background: var(--pm-card);
     }
     .th-pm-chip.is-on { color: var(--pm-active-border); border-color: var(--pm-active-border); background: var(--pm-active-bg); }
+    .th-pm-chip.is-warn { color: #b46a3c; border-color: rgba(180, 106, 60, .45); background: rgba(180, 106, 60, .1); }
 
     /* ================= 绑定 ================= */
     .th-pm-bind-card {
@@ -1879,23 +1897,27 @@ export function mount() {
           </div>
 
           <div class="th-pm-help-sec">
-            <div class="th-pm-help-title">4. 角色 / 聊天绑定预设</div>
+            <div class="th-pm-help-title">4. 角色 / 聊天绑定快照</div>
+            <div class="th-pm-help-sub">• 只绑快照：</div>
+            <div class="th-pm-help-txt">绑定对象统一是<b>快照</b>——因为一份快照里已经装了预设本体、条目与分组开关、正则 / 脚本、推理预设，绑一个就等于整套定稿；直接绑预设只切了个名字，反而不完整。旧版「直接绑预设」的记录会保留且继续生效，在清单里标成橙色，建议改成快照。</div>
             <div class="th-pm-help-sub">• 优先级：</div>
-            <div class="th-pm-help-txt"><b>聊天 &gt; 角色</b>。角色绑定给整套对话兜底；某个聊天想单独用别的预设，就给它单独绑聊天，即使角色绑的是预设1，这个聊天仍会用预设2。</div>
+            <div class="th-pm-help-txt"><b>聊天 &gt; 角色</b>。角色绑定给整套对话兜底；某个聊天想单独用别的快照，就给它单独绑聊天——哪怕角色绑的是快照1，这个聊天仍会用快照2；这个聊天没单独绑时才回落到角色的快照。</div>
             <div class="th-pm-help-sub">• 自动套用：</div>
-            <div class="th-pm-help-txt">绑定面板右上角「切聊天时自动套用」默认开启，切角色/切聊天后会自动切到对应预设，并同步它的推理格式化预设、正则与脚本开关。</div>
+            <div class="th-pm-help-txt">绑定面板右上角「切聊天时自动套用」默认开启，切角色/切聊天后会自动还原快照（预设、条目与分组开关、正则与脚本、推理），和手动点「还原」等价。</div>
             <div class="th-pm-help-sub">• 绑定清单：</div>
-            <div class="th-pm-help-txt">「按对象」看每个角色/聊天绑了什么；「按快照」可以一层层展开文件夹，看某个快照被哪些角色和聊天用过。</div>
+            <div class="th-pm-help-txt">「按对象」看每个角色/聊天绑了哪份快照；「按快照」可以一层层展开文件夹，看某份快照被哪些角色和聊天用过。快照被删掉时，指向它的绑定会一起清掉，不会悄悄退化成「只切预设」。</div>
           </div>
 
           <div class="th-pm-help-sec">
             <div class="th-pm-help-title">5. 快照库（含多级文件夹）</div>
             <div class="th-pm-help-sub">• 快照里存了什么：</div>
-            <div class="th-pm-help-txt">当前预设（含条目本体，过大时只记开关）、推理格式化预设、正则条目开关、酒馆助手脚本开关，以及当时的角色与聊天。</div>
+            <div class="th-pm-help-txt">当前预设（含条目本体，过大时只记开关）、<b>每条预设条目的开关</b>、<b>酒馆助手的条目分组及各组开关</b>、推理格式化预设、正则条目开关、酒馆助手脚本开关，以及当时的角色与聊天。</div>
+            <div class="th-pm-help-sub">• 条目与分组：</div>
+            <div class="th-pm-help-txt">用酒馆助手给预设条目分了组（整组可以一键开关）的，快照会把分组名单和每组开/关一起记下来；还原时只改「开关」和「分组状态」，不动提示词内容、顺序和其它参数。卡片上的「条目 8/12」「分组 5 · 2 关」就是这份记录。</div>
             <div class="th-pm-help-sub">• 多级分类：</div>
             <div class="th-pm-help-txt">快照区可以任意建多级文件夹（如 <code>古代 / 战斗 / 嘻嘻哈哈老师</code>）。进入某一层后，点文件夹卡上的 <b>＋</b> 就是在它下面建子文件夹；面包屑上的 <b>⌄</b> 可以跨级跳，也能「在此新建文件夹」。删除文件夹只会把里面的快照上移，不会删快照。</div>
             <div class="th-pm-help-sub">• 还原与绑定：</div>
-            <div class="th-pm-help-txt">「还原」会切到快照里的预设并把正则/脚本/推理开关一起恢复；「绑到当前聊天」让这个聊天一进来就直接用这套状态。搜索框有字时右侧会出现一键清空。</div>
+            <div class="th-pm-help-txt">「还原」会切到快照里的预设，并把条目/分组开关、正则/脚本/推理一起恢复；「绑到当前聊天 / 绑到当前角色」让对象一进来就直接用这套状态。搜索框有字时右侧会出现一键清空。</div>
           </div>
 
           <div class="th-pm-dc-btns">
@@ -3154,6 +3176,7 @@ export function mount() {
     switchPreset,
     getPresetData,
     saveNewPresetBackground,
+    refreshPresetLive,
     applyReasoningPreset,
     getReasoningSelectEl,
     syncReasoningForPreset,

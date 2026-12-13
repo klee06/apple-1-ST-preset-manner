@@ -93,6 +93,53 @@ const scriptStore = {
 
 const clone = v => JSON.parse(JSON.stringify(v));
 
+/* 假预设数据：prompt_order（条目开关）+ extensions.baibaiToolkit.presetPromptGroups（酒馆助手分组） */
+const mkEntries = flags => Object.entries(flags).map(([identifier, enabled]) => ({ identifier, enabled }));
+const presetStore = {
+  '预设 · 日常': {
+    name: '预设 · 日常',
+    prompts: [],
+    prompt_order: [{ character_id: 100001, order: mkEntries({ main: true, worldInfoBefore: true, nsfw: false, jailbreak: true }) }],
+    extensions: { baibaiToolkit: { presetPromptGroups: { version: 1, groups: [{ id: 'g1', name: '开场', order: 0, collapsed: false, enabled: true }], prompts: { main: { groupId: 'g1' }, worldInfoBefore: { groupId: 'g1' } } } } },
+  },
+  '预设 · 剧情': {
+    name: '预设 · 剧情',
+    prompts: [],
+    prompt_order: [{ character_id: 100001, order: mkEntries({ main: true, nsfw: true, jailbreak: false }) }],
+    extensions: {},
+  },
+  '预设 · 战斗': {
+    name: '预设 · 战斗',
+    prompts: [],
+    prompt_order: [{ character_id: 100001, order: mkEntries({ main: true, worldInfoBefore: false, nsfw: false, jailbreak: true }) }],
+    extensions: {
+      baibaiToolkit: {
+        presetPromptGroups: {
+          version: 1,
+          groups: [
+            { id: 'gb1', name: '开场', order: 0, collapsed: false, enabled: true },
+            { id: 'gb2', name: '战斗描写', order: 1, collapsed: true, enabled: false },
+          ],
+          prompts: { main: { groupId: 'gb1' }, worldInfoBefore: { groupId: 'gb1' }, nsfw: { groupId: 'gb2' }, jailbreak: { groupId: 'gb2' } },
+        },
+      },
+    },
+  },
+  '预设 · 测试': { name: '预设 · 测试', prompts: [], prompt_order: [{ character_id: 100001, order: mkEntries({ main: true, nsfw: false }) }], extensions: {} },
+};
+
+/* 假 /api/presets/save：把写回落到 presetStore，模拟“存到磁盘 + 内存” */
+const realFetch = window.fetch.bind(window);
+window.fetch = async (url, opt) => {
+  const u = String(url);
+  if (u.includes('/api/presets/save') && opt && opt.body) {
+    const body = JSON.parse(opt.body);
+    presetStore[body.name] = clone(body.preset);
+    return { ok: true, status: 200, json: async () => ({ name: body.name }) };
+  }
+  return realFetch(url, opt);
+};
+
 window.TavernHelper = {
   getTavernRegexes: ({ type }) => clone(regexStore[type] || []),
   updateTavernRegexesWith: (fn, { type }) => { regexStore[type] = fn(clone(regexStore[type] || [])) || []; return regexStore[type]; },
@@ -135,7 +182,10 @@ selReason.addEventListener('change', () => {
 const mainPM = {
   apiId: 'openai',
   select: selMain,
-  getPresetList: () => ({ preset_names: presetNames.slice(), presets: presetNames.map(n => ({ name: n })) }),
+  getPresetList: () => ({ preset_names: presetNames.slice(), presets: presetNames.map(n => clone(presetStore[n] || { name: n })) }),
+  getCompletionPresetByName(name) { return presetStore[name] ? clone(presetStore[name]) : undefined; },
+  getPresetSettings(name) { return presetStore[name] ? clone(presetStore[name]) : undefined; },
+  savePreset: async (name, data) => { presetStore[name] = clone(data); },
   findPreset(name) { return Array.from(selMain.options).findIndex(o => o.text.trim() === name); },
   selectPreset(v) { selMain.value = String(v); selMain.dispatchEvent(new Event('change')); },
 };
@@ -184,6 +234,35 @@ window.__t = {
     Object.values(regexStore).flat().forEach(r => r.enabled && on.push(r.id));
     Object.values(scriptStore).flatMap(t => t.type === 'folder' ? t.scripts : [t]).forEach(s => s.enabled && on.push(s.id));
     return on.sort();
+  },
+  /* 预设条目 / 分组（沙箱） */
+  presetData(name) { return clone(presetStore[name]); },
+  entryFlags(name) {
+    const p = presetStore[name];
+    const o = ((p && p.prompt_order) || [])[0] || { order: [] };
+    const out = {};
+    o.order.forEach(e => { out[e.identifier] = e.enabled !== false; });
+    return out;
+  },
+  groupFlags(name) {
+    const g = presetStore[name] && presetStore[name].extensions && presetStore[name].extensions.baibaiToolkit;
+    const st = g && g.presetPromptGroups;
+    if (!st) return {};
+    const out = {};
+    st.groups.forEach(x => { out[x.name] = x.enabled !== false; });
+    return out;
+  },
+  setEntry(name, identifier, enabled) {
+    const p = presetStore[name];
+    const o = ((p && p.prompt_order) || [])[0];
+    const it = o && o.order.find(e => e.identifier === identifier);
+    if (it) it.enabled = enabled;
+  },
+  setGroup(name, groupName, enabled) {
+    const p = presetStore[name];
+    const st = p && p.extensions && p.extensions.baibaiToolkit && p.extensions.baibaiToolkit.presetPromptGroups;
+    const g = st && st.groups.find(x => x.name === groupName);
+    if (g) g.enabled = enabled;
   },
 };
 </script>
@@ -239,6 +318,17 @@ async function ensureOpen() {
   if (ov && getComputedStyle(ov).display !== 'none') return;
   tap(document.querySelector('#th-pm-ball'));
   await wait(500);
+}
+
+/* 回到快照根目录并新建一个快照（当前预设 = 调用前 __t.setPreset 的那个） */
+async function newSnapshot(name) {
+  click($('[data-tab="snap"]'));
+  await wait(250);
+  const root = $('[data-nav="-1"]');
+  if (root) { click(root); await wait(250); }
+  click($('#th-pm-snap-new'));
+  await promptAnswer(name);
+  await wait(350);
 }
 
 async function t1() {
@@ -338,36 +428,49 @@ async function t3() {
 }
 
 async function t4() {
-  const out = { name: 'T4 聊天绑定优先于角色绑定' };
+  const out = { name: 'T4 聊天绑定优先于角色绑定（快照）' };
   await ensureOpen();
   __t.enter(1, '角色B - 聊天1');
   await wait(500);
+
+  __t.setPreset('预设 · 剧情');
+  await wait(200);
+  await newSnapshot('B剧情');
+  __t.setPreset('预设 · 测试');
+  await wait(200);
+  await newSnapshot('B测试');
+
   click($('[data-tab="binding"]'));
   await wait(350);
 
-  const selChar = $('#th-pm-bind-char-select');
-  selChar.value = Array.from(selChar.options).find(o => o.textContent.trim() === '预设 · 剧情').value;
+  const pick = (sel, prefix) => {
+    const el = $(sel);
+    const o = Array.from(el.options).find(x => x.textContent.trim().startsWith(prefix));
+    if (!o) throw new Error(`没有找到快照选项 ${prefix}`);
+    el.value = o.value;
+  };
+
+  pick('#th-pm-bind-char-select', 'B剧情');
   click($('#th-pm-bind-char-set'));
   await wait(350);
 
   __t.setPreset('预设 · 战斗');
   await wait(250);
   __t.enter(1, '角色B - 聊天1');
-  await wait(800);
+  await wait(900);
   out.fromChar = [__t.cur(), __t.curReason()];
 
-  const selChat = $('#th-pm-bind-chat-select');
-  selChat.value = Array.from(selChat.options).find(o => o.textContent.trim() === '预设 · 测试').value;
+  pick('#th-pm-bind-chat-select', 'B测试');
   click($('#th-pm-bind-chat-set'));
   await wait(350);
   __t.enter(1, '角色B - 聊天1');
-  await wait(800);
+  await wait(900);
   out.fromChat = [__t.cur(), __t.curReason()];
 
   click($('#th-pm-bind-chat-clear'));
   await wait(300);
   __t.enter(1, '角色B - 聊天1');
-  await wait(800);
+  await wait(900);
   out.fallbackToChar = [__t.cur(), __t.curReason()];
 
   out.pass =
@@ -405,12 +508,80 @@ async function t5() {
   return out;
 }
 
+async function t6() {
+  const out = { name: 'T6 快照记录条目/分组开关并还原' };
+  await ensureOpen();
+  __t.setPreset('预设 · 战斗');
+  await wait(300);
+  out.before = { entries: __t.entryFlags('预设 · 战斗'), groups: __t.groupFlags('预设 · 战斗') };
+  await newSnapshot('T6组');
+
+  ['main', 'worldInfoBefore', 'nsfw', 'jailbreak'].forEach(k => __t.setEntry('预设 · 战斗', k, true));
+  __t.setGroup('预设 · 战斗', '战斗描写', true);
+  out.scrambled = { entries: __t.entryFlags('预设 · 战斗'), groups: __t.groupFlags('预设 · 战斗') };
+
+  click($('[data-tab="snap"]'));
+  await wait(250);
+  const root = $('[data-nav="-1"]');
+  if (root) { click(root); await wait(250); }
+  const si = $('#th-pm-snap-search');
+  si.value = 'T6组';
+  si.dispatchEvent(new Event('input', { bubbles: true }));
+  await wait(350);
+  const card = snapCard('T6组');
+  if (!card) throw new Error('搜索不到T6组');
+  click(card.querySelector('[data-act="apply"]'));
+  await confirmOk();
+  await wait(1300);
+
+  out.after = { entries: __t.entryFlags('预设 · 战斗'), groups: __t.groupFlags('预设 · 战斗') };
+  out.pass =
+    JSON.stringify(out.after.entries) === JSON.stringify(out.before.entries) &&
+    JSON.stringify(out.after.groups) === JSON.stringify(out.before.groups) &&
+    JSON.stringify(out.after.groups) !== JSON.stringify(out.scrambled.groups);
+  return out;
+}
+
+async function t7() {
+  const out = { name: 'T7 绑定只认快照 + 聊天优先并还原分组' };
+  await ensureOpen();
+  __t.enter(1, '角色B - 聊天2');
+  await wait(700);
+  click($('[data-tab="binding"]'));
+  await wait(400);
+  const opts = Array.from($('#th-pm-bind-chat-select').options).map(o => o.textContent.trim());
+  out.options = opts.slice(0, 3);
+  out.noPresetOption = !opts.includes('预设 · 日常') && opts.every(t => t.includes('· 预设'));
+
+  const sel = $('#th-pm-bind-chat-select');
+  const o = Array.from(sel.options).find(x => x.textContent.trim().startsWith('T6组'));
+  if (!o) throw new Error('没有 T6组 选项');
+  sel.value = o.value;
+  click($('#th-pm-bind-chat-set'));
+  await wait(400);
+
+  ['main', 'worldInfoBefore', 'nsfw', 'jailbreak'].forEach(k => __t.setEntry('预设 · 战斗', k, true));
+  __t.setGroup('预设 · 战斗', '战斗描写', true);
+  __t.setPreset('预设 · 日常');
+  await wait(250);
+  __t.enter(1, '角色B - 聊天2');
+  await wait(1500);
+
+  out.restored = { preset: __t.cur(), groups: __t.groupFlags('预设 · 战斗'), entries: __t.entryFlags('预设 · 战斗') };
+  out.pass =
+    out.noPresetOption &&
+    out.restored.preset === '预设 · 战斗' &&
+    out.restored.groups['战斗描写'] === false &&
+    out.restored.entries.nsfw === false;
+  return out;
+}
+
 async function runAll() {
   const box = $('#test-out');
   box.style.display = 'block';
   box.textContent = '运行中...';
   const results = [];
-  for (const fn of [t1, t2, t3, t4, t5]) {
+  for (const fn of [t1, t2, t3, t4, t5, t6, t7]) {
     try {
       results.push(await fn());
     } catch (e) {

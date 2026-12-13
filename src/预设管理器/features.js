@@ -82,11 +82,19 @@ export function mountFeatures(ctx) {
     if (d.autoApply === false) return;
     const info = getContextInfo();
     const b = resolveBinding(d, info);
-    if (!b || !b.preset) return;
+    if (!b) return;
     if (b.snapshotId) {
       const snap = d.snapshots.find(s => s.id === b.snapshotId);
-      if (snap) { await applySnapshot(snap, { silent: true }); return; }
+      if (!snap) {
+        if (reason === 'manual') showToast('这条绑定指向的快照已被删除', 'error');
+        return;
+      }
+      applying = true;
+      try { await applySnapshot(snap, { silent: reason !== 'manual' }); }
+      finally { setTimeout(() => { applying = false; }, 600); }
+      return;
     }
+    if (!b.preset) return;
     const cur = ctx.getCurrentPresetName();
     if (cur === b.preset) return;
     const list = await ctx.getPresetList();
@@ -101,20 +109,44 @@ export function mountFeatures(ctx) {
     }
   }
 
-  function bindCurrent(kind) {
+  function bindToSnapshot(kind, snapId) {
     const info = getContextInfo();
     if (!info) return showToast('尚未读取到酒馆上下文', 'error');
     const key = kind === 'chat' ? info.chatKey : (info.char && info.char.key);
     if (!key) return showToast(kind === 'chat' ? '当前没有打开的聊天' : '当前没有选中的角色', 'error');
-    const sel = winEl.querySelector(kind === 'chat' ? '#th-pm-bind-chat-select' : '#th-pm-bind-char-select');
-    const preset = (sel && sel.value) || ctx.getCurrentPresetName();
-    if (!preset) return showToast('当前没有正在使用的预设', 'error');
     const d = data();
+    const snap = d.snapshots.find(s => s.id === snapId);
+    if (!snap) return showToast('请先选择一个快照', 'error');
     const bag = kind === 'chat' ? d.bindings.chats : d.bindings.characters;
-    bag[key] = { preset, name: kind === 'chat' ? info.chatName : (info.char && info.char.name) || key, updatedAt: Date.now() };
+    bag[key] = {
+      snapshotId: snap.id,
+      snapshotName: snap.name,
+      preset: snap.preset || '',
+      name: kind === 'chat' ? info.chatName : (info.char && info.char.name) || key,
+      updatedAt: Date.now(),
+    };
     save(d);
     renderBinding();
-    showToast(kind === 'chat' ? `已把当前聊天绑定到「${preset}」` : `已把该角色绑定到「${preset}」`, 'success');
+    fillPresetSelects();
+    showToast(kind === 'chat' ? `已把当前聊天绑定到快照「${snap.name}」` : `已把该角色绑定到快照「${snap.name}」`, 'success');
+  }
+
+  function bindCurrent(kind) {
+    const sel = winEl.querySelector(kind === 'chat' ? '#th-pm-bind-chat-select' : '#th-pm-bind-char-select');
+    const snapId = sel && sel.value;
+    if (!snapId) return showToast('还没有可选快照，先去「快照」页新建一个', 'error');
+    bindToSnapshot(kind, snapId);
+  }
+
+  /* 快照被删掉时，指向它的绑定也一并移除（不退回“只切预设”，避免悄悄少了条目/开关状态） */
+  function dropBindingsForSnapshots(dd, ids) {
+    ['chats', 'characters'].forEach(k => {
+      const bag = dd.bindings[k] || {};
+      Object.keys(bag).forEach(key => {
+        const b = bag[key];
+        if (b && ids.includes(b.snapshotId)) delete bag[key];
+      });
+    });
   }
 
   function clearBinding(kind, key) {
@@ -209,6 +241,93 @@ export function mountFeatures(ctx) {
     return n;
   }
 
+  /* ---------------- 快照：预设条目 / 分组开关 ----------------
+     预设条目开关存在 preset.prompt_order（每个 character_id 一套 {identifier, enabled}）；
+     酒馆助手（BaiBai Tools 等）的条目分组存在 preset.extensions.baibaiToolkit.presetPromptGroups，
+     结构是 { version, groups:[{id,name,order,collapsed,enabled}], prompts:{[promptId]:{groupId}} }，
+     其中 group.enabled=false 表示整组关闭。两样都要进快照，否则还原时分组状态是错的。 */
+  function readBaibaiGroups(presetData) {
+    const ext = presetData && presetData.extensions;
+    const bag = ext && ext.baibaiToolkit;
+    const g = bag && bag.presetPromptGroups;
+    return g && typeof g === 'object' ? g : null;
+  }
+
+  function capturePromptState(presetData) {
+    if (!presetData || typeof presetData !== 'object') return null;
+    const promptOrder = Array.isArray(presetData.prompt_order)
+      ? presetData.prompt_order.map(e => ({
+        character_id: e && e.character_id != null ? e.character_id : '',
+        order: (Array.isArray(e && e.order) ? e.order : [])
+          .filter(o => o && o.identifier)
+          .map(o => ({ identifier: o.identifier, enabled: o.enabled !== false })),
+      }))
+      : [];
+    const groups = readBaibaiGroups(presetData);
+    if (!promptOrder.length && !groups) return null;
+    return {
+      promptOrder,
+      groups: groups ? JSON.parse(JSON.stringify(groups)) : null,
+    };
+  }
+
+  function countState(state) {
+    const orders = (state && state.promptOrder) || [];
+    const total = orders.reduce((n, e) => n + (e.order || []).length, 0);
+    const off = orders.reduce((n, e) => n + (e.order || []).filter(o => !o.enabled).length, 0);
+    const gs = (state && state.groups && Array.isArray(state.groups.groups)) ? state.groups.groups : [];
+    const gOff = gs.filter(g => g && g.enabled === false).length;
+    return { total, off, groups: gs.length, groupsOff: gOff };
+  }
+
+  /* 只改「开关」和「分组状态」，其余（提示词内容、顺序、参数）保持预设当前的样子，避免整包覆盖 */
+  async function applyPromptState(presetName, state) {
+    const res = { entries: 0, groups: 0, groupsTotal: 0 };
+    if (!state || !presetName) return res;
+    const cur = await ctx.getPresetData(presetName);
+    if (!cur) return res;
+    let changed = false;
+
+    if (Array.isArray(cur.prompt_order) && Array.isArray(state.promptOrder)) {
+      const savedByChar = new Map(state.promptOrder.map(e => [String(e.character_id), e]));
+      cur.prompt_order.forEach(entry => {
+        const saved = savedByChar.get(String(entry && entry.character_id));
+        if (!saved) return;
+        const want = new Map((saved.order || []).map(o => [o.identifier, o.enabled]));
+        (entry.order || []).forEach(o => {
+          if (!o || !want.has(o.identifier)) return;
+          const flag = want.get(o.identifier);
+          if ((o.enabled !== false) !== flag) {
+            o.enabled = flag;
+            res.entries++;
+            changed = true;
+          }
+        });
+      });
+    }
+
+    if (state.groups && Array.isArray(state.groups.groups) && state.groups.groups.length) {
+      const next = JSON.parse(JSON.stringify(state.groups));
+      cur.extensions = (cur.extensions && typeof cur.extensions === 'object') ? cur.extensions : {};
+      const bag = (cur.extensions.baibaiToolkit && typeof cur.extensions.baibaiToolkit === 'object') ? cur.extensions.baibaiToolkit : {};
+      if (JSON.stringify(bag.presetPromptGroups || null) !== JSON.stringify(next)) {
+        bag.presetPromptGroups = next;
+        cur.extensions.baibaiToolkit = bag;
+        changed = true;
+      }
+      res.groupsTotal = next.groups.length;
+      res.groups = next.groups.filter(g => g && g.enabled === false).length;
+    }
+
+    if (changed) {
+      const ok = await ctx.saveNewPresetBackground(presetName, cur);
+      if (ok && typeof ctx.refreshPresetLive === 'function') {
+        try { await ctx.refreshPresetLive(); } catch (e) { console.warn('[预设管理器] 刷新预设失败', e); }
+      }
+    }
+    return res;
+  }
+
   async function applySnapshot(snap, opt = {}) {
     if (!snap) return false;
     const d = data();
@@ -227,13 +346,19 @@ export function mountFeatures(ctx) {
     }
     const rn = await applyRegexState(snap.regex);
     const sn = applyScriptState(snap.scripts);
+    let promptTip = '';
+    if (snap.promptState && snap.preset) {
+      const ps = await applyPromptState(snap.preset, snap.promptState);
+      if (ps.entries) promptTip += `、条目 ${ps.entries} 项`;
+      if (ps.groupsTotal) promptTip += `、分组 ${ps.groupsTotal} 组${ps.groups ? `（${ps.groups} 组关）` : ''}`;
+    }
     let reasonTip = '';
     if (snap.reasoning) {
       const ok = await ctx.applyReasoningPreset(snap.reasoning);
       if (ok) reasonTip = `，推理「${snap.reasoning}」`;
     }
     if (!opt.silent) {
-      showToast(`已还原快照「${snap.name}」：正则 ${rn} 项、脚本 ${sn} 项${reasonTip}`, 'success');
+      showToast(`已还原快照「${snap.name}」：正则 ${rn} 项、脚本 ${sn} 项${promptTip}${reasonTip}`, 'success');
     }
     renderBinding();
     return true;
@@ -258,6 +383,7 @@ export function mountFeatures(ctx) {
       createdAt: Date.now(),
       preset,
       presetData: body,
+      promptState: capturePromptState(presetData),
       reasoning: currentReasoningName(),
       regex: captureRegex(),
       scripts: captureScripts(),
@@ -301,14 +427,26 @@ export function mountFeatures(ctx) {
     return out;
   }
 
-  /* ---------------- 渲染：绑定面板 ---------------- */
-  async function fillPresetSelects() {
-    const presets = await ctx.getPresetList();
-    const cur = ctx.getCurrentPresetName();
+  /* ---------------- 渲染：绑定面板 ----------------
+     绑定只认快照：快照里已经含预设本体、条目/分组开关、正则与脚本、推理，绑一个对象就够了。 */
+  function snapLabel(s) {
+    const chain = (s.folderId ? pathOf(s.folderId).map(f => f.name) : []).concat([s.name]);
+    return chain.join(' / ');
+  }
+
+  function fillPresetSelects() {
+    const d = data();
+    const list = d.snapshots.slice().sort((a, b) => b.createdAt - a.createdAt);
+    const info = getCurrentInfoSafe();
+    const curCharId = info && info.char ? (d.bindings.characters[info.char.key] || {}).snapshotId : '';
+    const curChatId = info && info.chatKey ? (d.bindings.chats[info.chatKey] || {}).snapshotId : '';
     ['#th-pm-bind-char-select', '#th-pm-bind-chat-select'].forEach(sel => {
       const el = winEl.querySelector(sel);
       if (!el) return;
-      el.innerHTML = presets.map(p => `<option value="${esc(p)}" ${p === cur ? 'selected' : ''}>${esc(p)}</option>`).join('');
+      const chosen = sel.includes('char') ? curCharId : curChatId;
+      el.innerHTML = list.length
+        ? list.map(s => `<option value="${esc(s.id)}" ${s.id === chosen ? 'selected' : ''}>${esc(snapLabel(s))}${s.preset ? ` · ${esc(s.preset)}` : ''}</option>`).join('')
+        : '<option value="">（还没有快照，先去「快照」页新建一个）</option>';
     });
   }
 
@@ -324,6 +462,25 @@ export function mountFeatures(ctx) {
       return avatar;
     }
     return key.replace(/^chat:/, '');
+  }
+
+  function bindingChip(b) {
+    if (!b) return '<span class="th-pm-dim">未绑定</span>';
+    if (b.snapshotId) {
+      const s = data().snapshots.find(x => x.id === b.snapshotId);
+      const nm = s ? s.name : (b.snapshotName || '快照已删除');
+      return `<span class="th-pm-chip is-on" title="绑定到快照：${esc(nm)}">📷 ${esc(nm)}</span>`;
+    }
+    return `<span class="th-pm-chip is-warn" title="旧版预设绑定：只切预设，不含条目/分组/正则/脚本状态">预设 ${esc(b.preset || '')}</span>`;
+  }
+
+  function bindingTarget(b) {
+    if (!b) return '';
+    if (b.snapshotId) {
+      const s = data().snapshots.find(x => x.id === b.snapshotId);
+      return s ? snapLabel(s) : (b.snapshotName || '快照已删除');
+    }
+    return b.preset || '';
   }
 
   function renderBinding() {
@@ -344,17 +501,17 @@ export function mountFeatures(ctx) {
       if (chatName) chatName.textContent = info.chatName || '未打开聊天';
       const cb = info.char ? d.bindings.characters[info.char.key] : null;
       const ab = info.chatKey ? d.bindings.chats[info.chatKey] : null;
-      if (charVal) charVal.innerHTML = cb ? `<span class="th-pm-chip is-on">${esc(cb.preset)}</span>` : '<span class="th-pm-dim">未绑定</span>';
-      if (chatVal) chatVal.innerHTML = ab ? `<span class="th-pm-chip is-on">${esc(ab.preset)}</span>` : '<span class="th-pm-dim">未绑定</span>';
+      if (charVal) charVal.innerHTML = bindingChip(cb);
+      if (chatVal) chatVal.innerHTML = bindingChip(ab);
     }
     if (auto) auto.checked = d.autoApply !== false;
 
     const rows = [];
     Object.entries(d.bindings.characters).forEach(([k, v]) => {
-      rows.push({ kind: 'character', key: k, name: nameOfBinding('character', k, v), preset: v.preset, snapshotId: v.snapshotId || '' });
+      rows.push({ kind: 'character', key: k, name: nameOfBinding('character', k, v), target: bindingTarget(v), snapshotId: v.snapshotId || '' });
     });
     Object.entries(d.bindings.chats).forEach(([k, v]) => {
-      rows.push({ kind: 'chat', key: k, name: nameOfBinding('chat', k, v), preset: v.preset, snapshotId: v.snapshotId || '' });
+      rows.push({ kind: 'chat', key: k, name: nameOfBinding('chat', k, v), target: bindingTarget(v), snapshotId: v.snapshotId || '' });
     });
     const listEl = winEl.querySelector('#th-pm-bind-list');
     const countEl = winEl.querySelector('#th-pm-bind-count');
@@ -365,10 +522,10 @@ export function mountFeatures(ctx) {
           <div class="th-pm-bind-item">
             <span class="th-pm-bind-kind ${r.kind}">${r.kind === 'chat' ? '聊天' : '角色'}</span>
             <span class="th-pm-bind-nm" title="${esc(r.name)}">${esc(r.name)}</span>
-            <span class="th-pm-bind-p" title="${esc(r.preset)}">${esc(r.preset)}</span>
+            <span class="th-pm-bind-p" title="${esc(r.target)}">${r.snapshotId ? '📷 ' : ''}${esc(r.target)}</span>
             <button class="th-pm-mini-btn" data-del="${esc(r.key)}" data-kind="${r.kind}" title="解除绑定">${ctx.ICONS.close}</button>
           </div>`).join('')
-        : '<div class="th-pm-empty">还没有任何绑定。切到某个角色/聊天，点上面的「绑定当前预设」即可。</div>';
+        : '<div class="th-pm-empty">还没有任何绑定。上面选一个快照，点「绑定快照」即可。</div>';
       listEl.querySelectorAll('[data-del]').forEach(btn => {
         btn.addEventListener('click', () => clearBinding(btn.dataset.kind, btn.dataset.del));
       });
@@ -399,7 +556,7 @@ export function mountFeatures(ctx) {
       (bySnap[s.id] || []).forEach(r => {
         html.push(`<div class="th-pm-tree-bind" style="padding-left:${(depth + 1) * 13}px">
           ${kindTag(r)}<span class="th-pm-tree-nm" title="${esc(r.name)}">${esc(r.name)}</span>
-          <span class="th-pm-tree-arrow">→</span><span class="th-pm-tree-p" title="${esc(r.preset)}">${esc(r.preset)}</span>
+          <span class="th-pm-tree-arrow">→</span><span class="th-pm-tree-p" title="${esc(r.target)}">${esc(r.target)}</span>
         </div>`);
       });
     };
@@ -428,9 +585,18 @@ export function mountFeatures(ctx) {
     Object.keys(bySnap).filter(id => !d.snapshots.some(s => s.id === id)).forEach(id => {
       html.push(`<div class="th-pm-tree-folder">${ctx.ICONS.folder}<span class="th-pm-tree-fnm">已删除的快照</span></div>`);
       bySnap[id].forEach(r => {
-        html.push(`<div class="th-pm-tree-bind" style="padding-left:13px">${kindTag(r)}<span class="th-pm-tree-nm">${esc(r.name)}</span><span class="th-pm-tree-arrow">→</span><span class="th-pm-tree-p">${esc(r.preset)}</span></div>`);
+        html.push(`<div class="th-pm-tree-bind" style="padding-left:13px">${kindTag(r)}<span class="th-pm-tree-nm">${esc(r.name)}</span><span class="th-pm-tree-arrow">→</span><span class="th-pm-tree-p">${esc(r.target)}</span></div>`);
       });
     });
+
+    /* 旧版「直接绑预设」的绑定：保留可用，但不在快照树下，单独列出来提醒改绑快照 */
+    const legacy = rows.filter(r => !r.snapshotId);
+    if (legacy.length) {
+      html.push(`<div class="th-pm-tree-folder"><span class="th-pm-tree-fnm">旧版预设绑定 · 建议改成快照</span><span class="th-pm-tree-cnt">${legacy.length}</span></div>`);
+      legacy.forEach(r => {
+        html.push(`<div class="th-pm-tree-bind" style="padding-left:13px">${kindTag(r)}<span class="th-pm-tree-nm" title="${esc(r.name)}">${esc(r.name)}</span><span class="th-pm-tree-arrow">→</span><span class="th-pm-tree-p" title="${esc(r.target)}">${esc(r.target)}</span></div>`);
+      });
+    }
 
     tree.innerHTML = html.length
       ? html.join('')
@@ -541,6 +707,7 @@ export function mountFeatures(ctx) {
       const rxOn = rx.filter(x => x.enabled).length;
       const sc = Object.values(s.scripts || {}).flat();
       const scOn = sc.filter(x => x.enabled).length;
+      const psum = countState(s.promptState);
       const sel = snapSel.has(s.id);
       return `<div class="th-pm-snap-card ${sel ? 'is-sel' : ''} ${snapSelectMode ? 'is-selectable' : ''}" data-snap="${s.id}">
         ${snapSelectMode ? `<span class="th-pm-check-dot">${sel ? '✓' : ''}</span>` : ''}
@@ -551,6 +718,8 @@ export function mountFeatures(ctx) {
         <div class="th-pm-snap-meta">
           <span class="th-pm-chip">${esc(s.preset || '—')}</span>
           ${s.reasoning ? `<span class="th-pm-chip">推理 ${esc(s.reasoning)}</span>` : ''}
+          ${psum.total ? `<span class="th-pm-chip" title="预设条目：共 ${psum.total} 条，快照中 ${psum.off} 条是关的">条目 ${psum.total - psum.off}/${psum.total}</span>` : ''}
+          ${psum.groups ? `<span class="th-pm-chip ${psum.groupsOff ? 'is-warn' : ''}" title="酒馆助手条目分组：共 ${psum.groups} 组，快照中 ${psum.groupsOff} 组是关的">分组 ${psum.groups}${psum.groupsOff ? ` · ${psum.groupsOff} 关` : ''}</span>` : ''}
           ${rx.length ? `<span class="th-pm-chip">正则 ${rxOn}/${rx.length}</span>` : ''}
           ${sc.length ? `<span class="th-pm-chip">脚本 ${scOn}/${sc.length}</span>` : ''}
         </div>
@@ -560,6 +729,7 @@ export function mountFeatures(ctx) {
             <button class="th-pm-mini-btn" data-smenu="${s.id}" title="更多操作">${ctx.ICONS.dots || '⋯'}</button>
             <span class="th-pm-cardmenu" data-menu-of="${s.id}">
               <button data-act="bindchat">绑到当前聊天</button>
+              <button data-act="bindchar">绑到当前角色</button>
               <button data-act="move">移动到…</button>
               <button data-act="rename">改名</button>
               <button class="danger" data-act="del">删除</button>
@@ -704,10 +874,11 @@ export function mountFeatures(ctx) {
           } else if (act === 'bindchat') {
             const info = getCurrentInfoSafe();
             if (!info || !info.chatKey) return showToast('当前没有打开的聊天', 'error');
-            const dd = data();
-            dd.bindings.chats[info.chatKey] = { preset: s.preset, snapshotId: s.id, updatedAt: Date.now() };
-            save(dd); renderBinding();
-            showToast(`已把快照「${s.name}」绑到当前聊天`, 'success');
+            bindToSnapshot('chat', s.id);
+          } else if (act === 'bindchar') {
+            const info = getCurrentInfoSafe();
+            if (!info || !info.char) return showToast('当前没有选中的角色', 'error');
+            bindToSnapshot('character', s.id);
           } else if (act === 'rename') {
             const n = await showPrompt('重命名快照', s.name, '请输入新的快照名称...');
             if (!n || !n.trim()) return;
@@ -722,8 +893,7 @@ export function mountFeatures(ctx) {
             if (!ok) return;
             const dd = data();
             dd.snapshots = dd.snapshots.filter(x => x.id !== id);
-            Object.values(dd.bindings.chats).forEach(b => { if (b.snapshotId === id) delete b.snapshotId; });
-            Object.values(dd.bindings.characters).forEach(b => { if (b.snapshotId === id) delete b.snapshotId; });
+            dropBindingsForSnapshots(dd, [id]);
             snapSel.delete(id);
             save(dd); renderSnap();
           }
@@ -817,7 +987,7 @@ export function mountFeatures(ctx) {
             </div>
             <div class="th-pm-bind-actions">
               <select class="th-pm-select" id="th-pm-bind-char-select"></select>
-              <button class="th-pm-batch-btn" id="th-pm-bind-char-set">绑定</button>
+              <button class="th-pm-batch-btn" id="th-pm-bind-char-set">绑定快照</button>
               <button class="th-pm-batch-btn cancel" id="th-pm-bind-char-clear">清除</button>
             </div>
           </div>
@@ -829,11 +999,11 @@ export function mountFeatures(ctx) {
             </div>
             <div class="th-pm-bind-actions">
               <select class="th-pm-select" id="th-pm-bind-chat-select"></select>
-              <button class="th-pm-batch-btn" id="th-pm-bind-chat-set">绑定</button>
+              <button class="th-pm-batch-btn" id="th-pm-bind-chat-set">绑定快照</button>
               <button class="th-pm-batch-btn cancel" id="th-pm-bind-chat-clear">清除</button>
             </div>
           </div>
-          <div class="th-pm-hint">优先级：<b>聊天</b> &gt; <b>角色</b>。角色给整套对话兜底，个别聊天想换预设时单独绑聊天即可。</div>
+          <div class="th-pm-hint">绑定只认<b>快照</b>：一份快照里已经装了预设本体、条目与分组开关、正则 / 脚本、推理预设，绑一个就等于整套定稿。优先级：<b>聊天</b> &gt; <b>角色</b>；本聊天没单独绑就自动用角色的。</div>
         </div>
         <div class="th-pm-sec">
           <div class="th-pm-sec-head"><span class="th-pm-sec-title">已建立的绑定</span><span class="th-pm-count" id="th-pm-bind-count"></span></div>
@@ -939,9 +1109,7 @@ export function mountFeatures(ctx) {
         const dd = data();
         const ids = [...snapSel];
         dd.snapshots = dd.snapshots.filter(s => !ids.includes(s.id));
-        [dd.bindings.chats, dd.bindings.characters].forEach(map => {
-          Object.values(map || {}).forEach(bd => { if (bd && ids.includes(bd.snapshotId)) delete bd.snapshotId; });
-        });
+        dropBindingsForSnapshots(dd, ids);
         snapSel.clear(); snapSelectMode = false;
         save(dd); renderSnap();
         showToast(`已删除 ${ids.length} 个快照`, 'success');
