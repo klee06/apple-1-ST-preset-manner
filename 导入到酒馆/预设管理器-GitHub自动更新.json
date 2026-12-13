@@ -1,0 +1,17 @@
+{
+  "type": "script",
+  "enabled": true,
+  "name": "小熊猫的🍎1号-预设管理器（GitHub 自动更新）",
+  "id": "c2a7d3b4-5e6f-4a81-9c3d-7b2e1f4a6c58",
+  "content": "// 小熊猫的🍎1号-预设管理器 · 自动更新版\n// 仓库：https://github.com/klee06/apple-1-ST-preset-manner\n// 每次酒馆刷新都会拉最新构建；三个源依次尝试（jsDelivr 国内通常可用，raw 兜底）\n// 前提：仓库是 Public，且 dist 已经提交到仓库（根目录下 dist/预设管理器/index.js）\nconst REPO = 'klee06/apple-1-ST-preset-manner';\nconst BRANCH = 'main'; // 如果你的默认分支是 master，把这里改成 master\nconst FILE = 'dist/' + encodeURI('预设管理器') + '/index.js';\nconst t = Date.now();\nconst sources = [\n  `https://cdn.jsdelivr.net/gh/${REPO}@${BRANCH}/${FILE}?t=${t}`,\n  `https://fastly.jsdelivr.net/gh/${REPO}@${BRANCH}/${FILE}?t=${t}`,\n  `https://raw.githubusercontent.com/${REPO}/${BRANCH}/${FILE}?t=${t}`,\n];\nlet lastErr = null;\nfor (const src of sources) {\n  try {\n    await import(src);\n    console.log('[预设管理器] 已加载最新版：', src);\n    lastErr = null;\n    break;\n  } catch (e) {\n    lastErr = e;\n    console.warn('[预设管理器] 这个源不通，换下一个：', src);\n  }\n}\nif (lastErr) {\n  console.error('[预设管理器] 三个源都失败，检查：仓库是否 Public、dist 是否已 push、分支名是否为 main', lastErr);\n}",
+  "info": "自动更新：从 klee06/apple-1-ST-preset-manner 的 dist 拉取最新构建",
+  "button": {
+    "enabled": true,
+    "buttons": []
+  },
+  "data": {},
+  "export_with": {
+    "data": true,
+    "button": true
+  }
+}

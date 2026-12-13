@@ -54,6 +54,29 @@ pnpm release          # 生产构建 + 生成 导入到酒馆/预设管理器-v<
 
 把生成的 JSON 发给朋友（或传到 GitHub，让他们下载 raw 文件导入）。离线版把代码 base64 打包后用 Blob URL `import()`，不依赖本地服务。
 
+## 让装了脚本的人自动更新
+
+仓库：<https://github.com/klee06/apple-1-ST-preset-manner>
+
+`导入到酒馆/预设管理器-GitHub自动更新.json` 每次刷新会依次尝试 jsDelivr → fastly → raw，拉取仓库里的 `dist/预设管理器/index.js`。使用前提：
+
+1. 仓库是 **Public**。
+2. `dist` 已提交（`.gitignore` 里忽略了它，用 `git add -f dist` 强制加入）。
+3. 默认分支是 `main`；如果是 `master`，改 JSON 里的 `BRANCH` 常量。
+
+```powershell
+pnpm build
+git add -f dist
+git commit -m "build: 更新 dist"
+git push
+```
+
+改完 push 后，jsDelivr 对 `@main` 有缓存，通常几分钟生效；想立刻生效可以请求一次
+`https://purge.jsdelivr.net/gh/klee06/apple-1-ST-preset-manner@main/dist/预设管理器/index.js` 清缓存，
+或者把 JSON 里的 `@main` 换成 tag（如 `@v1.2.1`）。
+
+> 国内访问 `raw.githubusercontent.com` 经常失败，所以脚本优先走 jsDelivr；两个源都不通时会打 `console.error`，不影响酒馆其它功能。
+
 ## 数据存放
 
 都在酒馆页面的 `localStorage`：
