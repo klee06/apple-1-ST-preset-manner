@@ -576,12 +576,57 @@ async function t7() {
   return out;
 }
 
+async function applySnapByName(name) {
+  click($('[data-tab="snap"]'));
+  await wait(250);
+  const root = $('[data-nav="-1"]');
+  if (root) { click(root); await wait(250); }
+  const si = $('#th-pm-snap-search');
+  si.value = name;
+  si.dispatchEvent(new Event('input', { bubbles: true }));
+  await wait(350);
+  const card = snapCard(name);
+  if (!card) throw new Error(`搜索不到快照 ${name}`);
+  click(card.querySelector('[data-act="apply"]'));
+  await confirmOk();
+  await wait(1300);
+}
+
+async function t8() {
+  const out = { name: 'T8 未装百宝箱时跳过分组字段' };
+  await ensureOpen();
+  __t.setPreset('预设 · 战斗');
+  await wait(250);
+  await newSnapshot('T8组');
+
+  // 模拟：这个预设的分组被清掉，且本机没装分组插件
+  delete presetStore['预设 · 战斗'].extensions.baibaiToolkit;
+  await applySnapByName('T8组');
+
+  const ex1 = __t.presetData('预设 · 战斗').extensions || {};
+  out.skippedGroupField = !ex1.baibaiToolkit;
+  out.entriesAfterSkip = __t.entryFlags('预设 · 战斗');
+
+  // 再模拟：装了百宝箱，同样一份快照应该把分组写回去
+  window.__baiBaiToolkitExtensionInstalled = {};
+  await applySnapByName('T8组');
+  const ex2 = __t.presetData('预设 · 战斗').extensions || {};
+  out.writtenWhenInstalled = !!(ex2.baibaiToolkit && ex2.baibaiToolkit.presetPromptGroups);
+
+  out.pass =
+    out.skippedGroupField &&
+    out.entriesAfterSkip.nsfw === false &&
+    out.entriesAfterSkip.worldInfoBefore === false &&
+    out.writtenWhenInstalled;
+  return out;
+}
+
 async function runAll() {
   const box = $('#test-out');
   box.style.display = 'block';
   box.textContent = '运行中...';
   const results = [];
-  for (const fn of [t1, t2, t3, t4, t5, t6, t7]) {
+  for (const fn of [t1, t2, t3, t4, t5, t6, t7, t8]) {
     try {
       results.push(await fn());
     } catch (e) {

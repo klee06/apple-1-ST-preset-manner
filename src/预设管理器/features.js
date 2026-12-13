@@ -253,6 +253,21 @@ export function mountFeatures(ctx) {
     return g && typeof g === 'object' ? g : null;
   }
 
+  /* 页面里有没有装酒馆助手「百宝箱」这类分组插件：装了才允许往预设里写分组字段，
+     否则给没装的人还原一份带分组的快照时会塞进一段没人认识的脏数据。 */
+  function isBaibaiInstalled() {
+    const probes = [
+      () => win.__baiBaiToolkitExtensionInstalled,
+      () => localWin.__baiBaiToolkitExtensionInstalled,
+      () => { const c = ctx.getSTContext(); return c && c.extensionSettings && c.extensionSettings.baiBaiToolkit; },
+      () => { const d = win.document; return d && d.querySelector('.bai-bai-preset-prompt-actions, #baiBaiToolkit_settings'); },
+    ];
+    for (const fn of probes) {
+      try { if (fn()) return true; } catch {}
+    }
+    return false;
+  }
+
   function capturePromptState(presetData) {
     if (!presetData || typeof presetData !== 'object') return null;
     const promptOrder = Array.isArray(presetData.prompt_order)
@@ -310,13 +325,20 @@ export function mountFeatures(ctx) {
       const next = JSON.parse(JSON.stringify(state.groups));
       cur.extensions = (cur.extensions && typeof cur.extensions === 'object') ? cur.extensions : {};
       const bag = (cur.extensions.baibaiToolkit && typeof cur.extensions.baibaiToolkit === 'object') ? cur.extensions.baibaiToolkit : {};
-      if (JSON.stringify(bag.presetPromptGroups || null) !== JSON.stringify(next)) {
-        bag.presetPromptGroups = next;
-        cur.extensions.baibaiToolkit = bag;
-        changed = true;
+      const hasField = !!bag.presetPromptGroups;
+      if (!hasField && !isBaibaiInstalled()) {
+        /* 目标预设本来就没分组、本机也没装分组插件：整段跳过，不往人家预设里写陌生字段 */
+        res.groupsSkipped = true;
+        console.info('[预设管理器] 本机未检测到百宝箱分组插件，已跳过分组写回，只还原条目开关');
+      } else {
+        if (JSON.stringify(bag.presetPromptGroups || null) !== JSON.stringify(next)) {
+          bag.presetPromptGroups = next;
+          cur.extensions.baibaiToolkit = bag;
+          changed = true;
+        }
+        res.groupsTotal = next.groups.length;
+        res.groups = next.groups.filter(g => g && g.enabled === false).length;
       }
-      res.groupsTotal = next.groups.length;
-      res.groups = next.groups.filter(g => g && g.enabled === false).length;
     }
 
     if (changed) {
