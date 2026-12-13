@@ -58,7 +58,7 @@ pnpm release          # 生产构建 + 生成 导入到酒馆/预设管理器-v<
 
 仓库：<https://github.com/klee06/apple-1-ST-preset-manner>
 
-`导入到酒馆/预设管理器-GitHub自动更新.json` 用 `VERSION` 常量指定 tag（当前 `v1.2.1`），拉不到时自动回退到 `FALLBACK`（当前 `v1.2.0`），每次刷新依次尝试 jsDelivr → fastly → raw。tag 是不可变地址，不会出现“别人拿到一半新一半旧”的情况。
+`导入到酒馆/预设管理器-GitHub自动更新.json` 用 `VERSION` 常量指定 tag（当前 `v1.2.2`），拉不到时自动回退到 `FALLBACK`（当前 `v1.2.1`），每次刷新依次尝试 jsDelivr → fastly → raw。tag 是不可变地址，不会出现“别人拿到一半新一半旧”的情况。
 
 存根源码在 `stub/预设管理器-存根.js`，改完跑 `pnpm stub` 生成上面那个 JSON（不要手改 JSON 里的转义）。
 
