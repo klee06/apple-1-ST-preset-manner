@@ -505,6 +505,11 @@ export function mountFeatures(ctx) {
 
     const here = snapPath.length ? snapPath[snapPath.length - 1] : '';
     const kw = snapKeyword.trim().toLowerCase();
+    /* 搜索框与关键字保持同步（进入/退出文件夹、点清空时都要回填） */
+    const kwEl = winEl.querySelector('#th-pm-snap-search');
+    if (kwEl && kwEl.value !== snapKeyword) kwEl.value = snapKeyword;
+    const clearEl = winEl.querySelector('#th-pm-snap-search-clear');
+    if (clearEl) clearEl.style.display = snapKeyword ? 'flex' : 'none';
     const folders = kw ? [] : folderKids(here);
     const snaps = d.snapshots
       .filter(s => (kw ? true : (s.folderId || '') === here))
@@ -520,6 +525,7 @@ export function mountFeatures(ctx) {
         <span class="th-pm-folder-nm" title="${esc(f.name)}">${esc(f.name)}</span>
         <span class="th-pm-folder-cnt">${cnt}${sub ? ` · ${sub} 层` : ''}</span>
         <span class="th-pm-cardmenu-wrap">
+          <button class="th-pm-mini-btn th-pm-folder-plus" data-fnew="${f.id}" title="在「${esc(f.name)}」下新建子文件夹">${ctx.ICONS.plus || '＋'}</button>
           <button class="th-pm-mini-btn" data-fmenu="${f.id}" title="更多">${ctx.ICONS.dots || '⋯'}</button>
           <span class="th-pm-cardmenu">
             <button data-frename="${f.id}">重命名</button>
@@ -597,18 +603,37 @@ export function mountFeatures(ctx) {
     pathEl.querySelectorAll('[data-cmnew]').forEach(b => {
       b.addEventListener('click', async () => {
         const base = b.dataset.cmnew ? b.dataset.cmnew.split('|').filter(Boolean) : [];
-        const name = await showPrompt('新建文件夹', '', '名称，可用 / 建多层，如 古代/战斗');
-        if (!name || !name.trim()) return;
-        const segsNew = name.split('/').map(s => s.trim()).filter(Boolean);
-        if (!segsNew.length) return;
+        const raw = await showPrompt('新建文件夹', '', '输入文件夹名称（不支持 /，需要更深就逐层新建）');
+        if (!raw || !raw.trim()) return;
+        const nm = raw.trim();
+        if (nm.includes('/')) return showToast('名称里不能包含 /，请逐层新建', 'error');
         const dd = data();
-        let parentId = base.length ? base[base.length - 1] : '';
-        segsNew.forEach(nm => {
-          let f = dd.snapFolders.find(x => (x.parentId || '') === parentId && x.name === nm);
-          if (!f) { f = { id: uid(), name: nm, parentId }; dd.snapFolders.push(f); }
-          parentId = f.id;
-        });
-        save(dd); snapPath = base.concat([parentId]); renderSnap();
+        const parentId = base.length ? base[base.length - 1] : '';
+        if (dd.snapFolders.some(x => (x.parentId || '') === parentId && x.name === nm)) return showToast('这一层已经有同名文件夹', 'error');
+        const nf = { id: uid(), name: nm, parentId };
+        dd.snapFolders.push(nf);
+        save(dd); renderSnap();
+        showToast(`已创建「${nm}」`, 'success');
+      });
+    });
+
+    /* 文件夹卡上的 ＋：直接在这一层下新建子文件夹，并进入该层 */
+    bodyEl.querySelectorAll('[data-fnew]').forEach(btn => {
+      btn.addEventListener('click', async e => {
+        e.stopPropagation();
+        const parentId = btn.dataset.fnew;
+        const raw = await showPrompt('新建子文件夹', '', '输入名称（不支持 /，需要更深就再逐层新建）');
+        if (!raw || !raw.trim()) return;
+        const nm = raw.trim();
+        if (nm.includes('/')) return showToast('名称里不能包含 /，请逐层新建', 'error');
+        const dd = data();
+        if (dd.snapFolders.some(x => (x.parentId || '') === parentId && x.name === nm)) return showToast('这一层已经有同名文件夹', 'error');
+        const nf = { id: uid(), name: nm, parentId };
+        dd.snapFolders.push(nf);
+        save(dd);
+        snapPath = [...snapPath, parentId, nf.id];
+        renderSnap();
+        showToast(`已在「${nm}」里建好，共 ${snapPath.length} 层`, 'success');
       });
     });
 
@@ -826,7 +851,10 @@ export function mountFeatures(ctx) {
         <div class="th-pm-snap-bar">
           <button class="th-pm-batch-btn" id="th-pm-snap-new">＋ 新建快照</button>
           <button class="th-pm-batch-btn cancel" id="th-pm-snap-folder">＋ 文件夹</button>
-          <input class="th-pm-mini-input" id="th-pm-snap-search" placeholder="搜索快照..." />
+          <div class="th-pm-search-wrap">
+            <input class="th-pm-snap-search-input" id="th-pm-snap-search" placeholder="搜索快照..." />
+            <button class="th-pm-snap-search-clear" id="th-pm-snap-search-clear" title="清空搜索内容">${ctx.ICONS.clear || '✕'}</button>
+          </div>
           <button class="th-pm-batch-btn cancel" id="th-pm-snap-select" title="批量选择">选择</button>
         </div>
         <div id="th-pm-snap-path" class="th-pm-snap-path"></div>
@@ -861,21 +889,30 @@ export function mountFeatures(ctx) {
     winEl.querySelector('#th-pm-bind-chat-clear').addEventListener('click', () => clearBinding('chat'));
     winEl.querySelector('#th-pm-snap-new').addEventListener('click', createSnapshot);
     winEl.querySelector('#th-pm-snap-folder').addEventListener('click', async () => {
-      const name = await showPrompt('新建文件夹', '', '名称，可用 / 建多层，如 古代/战斗/战斗日常');
-      if (!name || !name.trim()) return;
-      const segsNew = name.split('/').map(s => s.trim()).filter(Boolean);
-      if (!segsNew.length) return;
+      const raw = await showPrompt('新建文件夹', '', '输入文件夹名称（不支持 /，需要更深就在文件夹卡上点 ＋）');
+      if (!raw || !raw.trim()) return;
+      const nm = raw.trim();
+      if (nm.includes('/')) return showToast('名称里不能包含 /，请逐层新建', 'error');
       const d = data();
-      let parentId = snapPath.length ? snapPath[snapPath.length - 1] : '';
-      segsNew.forEach(nm => {
-        let f = d.snapFolders.find(x => (x.parentId || '') === parentId && x.name === nm);
-        if (!f) { f = { id: uid(), name: nm, parentId }; d.snapFolders.push(f); }
-        parentId = f.id;
-      });
-      save(d); snapPath = [...snapPath, parentId]; renderSnap();
+      const parentId = snapPath.length ? snapPath[snapPath.length - 1] : '';
+      if (d.snapFolders.some(x => (x.parentId || '') === parentId && x.name === nm)) return showToast('这一层已经有同名文件夹', 'error');
+      const nf = { id: uid(), name: nm, parentId };
+      d.snapFolders.push(nf);
+      save(d); snapPath = [...snapPath, nf.id]; renderSnap();
+      showToast(`已创建「${nm}」`, 'success');
     });
     winEl.querySelector('#th-pm-snap-search').addEventListener('input', e => {
       snapKeyword = e.target.value;
+      const clearBtn = winEl.querySelector('#th-pm-snap-search-clear');
+      if (clearBtn) clearBtn.style.display = e.target.value ? 'flex' : 'none';
+      renderSnap();
+    });
+    winEl.querySelector('#th-pm-snap-search-clear').addEventListener('click', () => {
+      const input = winEl.querySelector('#th-pm-snap-search');
+      if (input) { input.value = ''; input.focus(); }
+      snapKeyword = '';
+      const clearBtn = winEl.querySelector('#th-pm-snap-search-clear');
+      if (clearBtn) clearBtn.style.display = 'none';
       renderSnap();
     });
 

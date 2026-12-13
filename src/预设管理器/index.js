@@ -1398,6 +1398,26 @@ export function mount() {
     /* ================= 快照 ================= */
     .th-pm-snap-bar { display: flex; gap: 6px; margin-bottom: 10px; }
     .th-pm-snap-bar .th-pm-mini-input { flex: 1; min-width: 0; }
+    .th-pm-snap-bar .th-pm-search-wrap { flex: 1; min-width: 0; }
+    .th-pm-snap-search-input {
+      width: 100%; box-sizing: border-box;
+      background: var(--pm-card); border: 1px solid var(--pm-border); color: var(--pm-text);
+      padding: 6px 26px 6px 10px; border-radius: 10px; outline: none; font-size: 12px; min-width: 0;
+      font-family: inherit;
+    }
+    .th-pm-snap-search-input:focus { border-color: var(--pm-active-border); }
+    .th-pm-snap-search-clear {
+      display: none; position: absolute; right: 5px;
+      width: 17px; height: 17px; border-radius: 50%; border: none; padding: 0;
+      background: var(--pm-hover); color: var(--pm-subtext);
+      cursor: pointer; align-items: center; justify-content: center;
+      transition: background 0.15s, color 0.15s, transform 0.15s;
+    }
+    .th-pm-snap-search-clear svg { width: 9px; height: 9px; }
+    .th-pm-snap-search-clear:hover { background: var(--pm-border); color: var(--pm-text); }
+    .th-pm-snap-search-clear:active { transform: scale(0.9); }
+    .th-pm-folder-plus { color: var(--pm-subtext); }
+    .th-pm-folder-plus:hover { color: #ff7091; background: rgba(255, 112, 145, 0.12); }
     .th-pm-snap-path { display: flex; align-items: center; flex-wrap: wrap; gap: 2px; margin: 0 2px 10px; }
     .th-pm-crumb {
       border: none; background: transparent; color: var(--pm-subtext); font-size: 11px;
@@ -1837,7 +1857,7 @@ export function mount() {
             <div class="th-pm-help-sub">• 后台预设管理：</div>
             <div class="th-pm-help-txt">无需切换当前正在对话的预设，即可在后台直接导入（支持点击选择或直接拖入 .json 文件，重名时可选择覆盖/自动重命名/跳过）、完整复制（含正则与酒馆助手配置）、重命名、批量导出或彻底删除预设。</div>
             <div class="th-pm-help-sub">• 定位当前与文件夹管理：</div>
-            <div class="th-pm-help-txt">点击搜索栏旁的准星图标可一键展开并定位到当前正在使用的预设；支持自定义新建文件夹、重命名与解散分组（删除非空分组时会自动将预设移入「未命名」分组，绝不误删预设本体）；支持一键按关键词自动分类，并支持撤回与恢复。</div>
+            <div class="th-pm-help-txt">点击搜索栏旁的准星图标可一键展开并定位到当前正在使用的预设；预设区是<b>单层分类</b>（新建文件夹只建一层，需要嵌套请去快照区），支持重命名与解散分组（删除非空分组时会自动将预设移入上一层，绝不误删预设本体）；支持一键按关键词自动分类，并支持撤回与恢复。</div>
           </div>
 
           <div class="th-pm-help-sec">
@@ -1854,6 +1874,28 @@ export function mount() {
             <div class="th-pm-help-txt">点击功能栏「绑定推理」可按名称自动匹配分组与酒馆中的推理格式化预设；也可点击每个分组右侧的推理标签手动绑定或直接新建（新名称留空将自动使用当前分组名称）。</div>
             <div class="th-pm-help-sub">• 切换同步：</div>
             <div class="th-pm-help-txt">绑定后，无论在本窗口还是酒馆原下拉框切换该分组的预设，都会自动同步切换对应的推理格式化预设。</div>
+            <div class="th-pm-help-sub">• 互不串味：</div>
+            <div class="th-pm-help-txt">给某个<b>不是当前正在用</b>的预设改推理绑定，只会写进它自己的绑定，不会动你当前生效的推理预设；只有切到那个预设时才生效。分组默认值也只对"没有单独绑定"的预设起作用。</div>
+          </div>
+
+          <div class="th-pm-help-sec">
+            <div class="th-pm-help-title">4. 角色 / 聊天绑定预设</div>
+            <div class="th-pm-help-sub">• 优先级：</div>
+            <div class="th-pm-help-txt"><b>聊天 &gt; 角色</b>。角色绑定给整套对话兜底；某个聊天想单独用别的预设，就给它单独绑聊天，即使角色绑的是预设1，这个聊天仍会用预设2。</div>
+            <div class="th-pm-help-sub">• 自动套用：</div>
+            <div class="th-pm-help-txt">绑定面板右上角「切聊天时自动套用」默认开启，切角色/切聊天后会自动切到对应预设，并同步它的推理格式化预设、正则与脚本开关。</div>
+            <div class="th-pm-help-sub">• 绑定清单：</div>
+            <div class="th-pm-help-txt">「按对象」看每个角色/聊天绑了什么；「按快照」可以一层层展开文件夹，看某个快照被哪些角色和聊天用过。</div>
+          </div>
+
+          <div class="th-pm-help-sec">
+            <div class="th-pm-help-title">5. 快照库（含多级文件夹）</div>
+            <div class="th-pm-help-sub">• 快照里存了什么：</div>
+            <div class="th-pm-help-txt">当前预设（含条目本体，过大时只记开关）、推理格式化预设、正则条目开关、酒馆助手脚本开关，以及当时的角色与聊天。</div>
+            <div class="th-pm-help-sub">• 多级分类：</div>
+            <div class="th-pm-help-txt">快照区可以任意建多级文件夹（如 <code>古代 / 战斗 / 嘻嘻哈哈老师</code>）。进入某一层后，点文件夹卡上的 <b>＋</b> 就是在它下面建子文件夹；面包屑上的 <b>⌄</b> 可以跨级跳，也能「在此新建文件夹」。删除文件夹只会把里面的快照上移，不会删快照。</div>
+            <div class="th-pm-help-sub">• 还原与绑定：</div>
+            <div class="th-pm-help-txt">「还原」会切到快照里的预设并把正则/脚本/推理开关一起恢复；「绑到当前聊天」让这个聊天一进来就直接用这套状态。搜索框有字时右侧会出现一键清空。</div>
           </div>
 
           <div class="th-pm-dc-btns">
@@ -2458,11 +2500,11 @@ export function mount() {
 
   winEl.querySelector('#th-pm-move-close').addEventListener('click', () => { moveModal.style.display = 'none'; });
   winEl.querySelector('#th-pm-move-new').addEventListener('click', async () => {
-    const input = await showPrompt('新建文件夹', '', '名称，可用 / 建多层，如 古代/战斗');
+    const input = await showPrompt('新建文件夹', '', '输入文件夹名称（预设区为单层分类，不支持 / 多级）');
     if (!input || !input.trim()) return;
-    const segs = input.split(PATH_SEP).map(s => s.trim()).filter(Boolean);
-    if (!segs.length) return;
-    const nf = segs.join(PATH_SEP);
+    const nm = input.trim();
+    if (!isValidFolderName(nm)) return showToast('名称不能包含 / 且首尾不能有空格', 'error');
+    const nf = nm;
     const data = loadFolderData();
     const allPresets = await getPresetList();
     const seriesKey = getAutoGroupKey(moveTargetPreset);
@@ -2470,12 +2512,8 @@ export function mount() {
 
     dragUndoStack.push(JSON.stringify({ folders: data.folders, mapping: data.mapping, groupOrder: data.groupOrder }));
     dragRedoStack.length = 0;
-    let cur = '';
-    segs.forEach(s => {
-      cur = joinPath(cur, s);
-      if (!data.folders.includes(cur)) data.folders.push(cur);
-      if (!data.groupOrder.includes(cur)) data.groupOrder.push(cur);
-    });
+    if (!data.folders.includes(nf)) data.folders.push(nf);
+    if (!data.groupOrder.includes(nf)) data.groupOrder.push(nf);
     itemsToMove.forEach(n => { data.mapping[n] = nf; });
     saveFolderData(data);
     moveModal.style.display = 'none'; renderList(); updateModeBars();
@@ -2811,7 +2849,6 @@ export function mount() {
         <div class="th-pm-group-title-wrap" style="padding-left:${(group.depth || 0) * 14}px">${group.depth ? `<span class="th-pm-depth-guide" style="left:${(group.depth || 0) * 14 - 8}px"></span>` : ''}${ICONS.folder}<span class="th-pm-group-title-text" title="${group.rawName}">${group.label || group.rawName}</span><span class="th-pm-group-count">(${group.items.length})</span></div>
         <div class="th-pm-group-ops">
           ${reasonBadgeHtml}
-          ${group.type === 'custom' ? `<button class="th-pm-mini-btn th-pm-add-sub" title="在「${group.label || group.rawName}」下新建子文件夹">${ICONS.plus}</button>` : ''}
           <button class="th-pm-mini-btn th-pm-rename-folder" title="重命名">${ICONS.edit}</button>
           <button class="th-pm-mini-btn th-pm-del-folder" title="删除">${ICONS.close}</button>
         </div>
@@ -2826,22 +2863,6 @@ export function mount() {
       headerEl.addEventListener('click', async (e) => {
         if (dragMode) return;
         if (e.target.closest('.th-pm-reason-pill')) { e.stopPropagation(); openReasoningModal({ type: 'group', name: group.rawName }); return; }
-        if (e.target.closest('.th-pm-add-sub')) {
-          e.stopPropagation();
-          const name = await showPrompt('新建子文件夹', '', `在「${group.label || group.rawName}」下新建，输入名称...`);
-          if (!name || !name.trim()) return;
-          const nm = name.trim();
-          if (!isValidFolderName(nm)) return showToast('文件夹名称不能包含 / 且首尾不能有空格', 'error');
-          const nf = joinPath(group.rawName, nm);
-          const d0 = loadFolderData();
-          if (d0.folders.includes(nf)) return showToast('该文件夹已存在', 'error');
-          dragUndoStack.push(JSON.stringify({ folders: d0.folders, mapping: d0.mapping, groupOrder: d0.groupOrder })); dragRedoStack.length = 0;
-          d0.folders.push(nf);
-          if (!d0.groupOrder.includes(nf)) d0.groupOrder.push(nf);
-          saveFolderData(d0); renderList();
-          showToast(`已创建「${nf}」`, 'success');
-          return;
-        }
         if (e.target.closest('.th-pm-rename-folder')) {
           e.stopPropagation();
           const isCustom = group.type === 'custom';
@@ -3112,19 +3133,16 @@ export function mount() {
   });
 
   winEl.querySelector('#th-pm-add-folder').addEventListener('click', async () => {
-    const input = await showPrompt('新建文件夹', '', '名称，可用 / 一次建多层，如 古代/战斗/嘻嘻哈哈老师');
+    const input = await showPrompt('新建文件夹', '', '输入文件夹名称（预设区为单层分类，不支持 / 多级）');
     if (!input || !input.trim()) return;
-    const segs = input.split(PATH_SEP).map(s => s.trim()).filter(Boolean);
-    if (!segs.length) return;
+    const nm = input.trim();
+    if (!isValidFolderName(nm)) return showToast('文件夹名称不能包含 / 且首尾不能有空格', 'error');
     const data = loadFolderData();
-    let cur = '', added = 0;
-    segs.forEach(s => {
-      cur = joinPath(cur, s);
-      if (!data.folders.includes(cur)) { data.folders.push(cur); added++; }
-      if (!data.groupOrder.includes(cur)) data.groupOrder.push(cur);
-    });
+    if (data.folders.includes(nm)) return showToast('该文件夹已存在', 'error');
+    data.folders.push(nm);
+    if (!data.groupOrder.includes(nm)) data.groupOrder.push(nm);
     saveFolderData(data); renderList();
-    showToast(added > 1 ? `已创建 ${added} 层文件夹「${cur}」` : `已创建文件夹「${cur}」`, 'success');
+    showToast(`已创建文件夹「${nm}」`, 'success');
   });
 
   // ========== 15. 角色/聊天绑定 + 快照库 ==========

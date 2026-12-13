@@ -14,44 +14,178 @@
     color: #27272a;
   }
   .hint {
-    position: fixed; left: 24px; top: 22px; max-width: 340px;
+    position: fixed; left: 24px; top: 22px; max-width: 360px;
     font-size: 12px; line-height: 1.8; color: #71717a;
   }
   .hint b { color: #27272a; }
+  .hint code { background: rgba(0,0,0,0.06); padding: 1px 4px; border-radius: 4px; }
 </style>
 </head>
 <body>
 <div class="hint">
   <b>本地预览</b><br />
   这是假酒馆上下文，只用来验证界面与交互，不会读写真实预设。<br />
-  左下角悬浮球点开即为管理器。
+  左下角悬浮球点开即为管理器。<br />
+  控制台可用 <code>__t</code> 切角色/聊天/推理、看开关状态。
 </div>
 
+<button id="run-tests">▶ 运行回归测试</button>
+<pre id="test-out"></pre>
+
+<style>
+  #run-tests {
+    position: fixed; right: 18px; bottom: 18px; z-index: 9999;
+    padding: 8px 14px; border-radius: 10px; border: 1px solid #d4d4d8;
+    background: #fff; color: #27272a; font-size: 12px; cursor: pointer;
+    box-shadow: 0 6px 18px -8px rgba(0,0,0,.35);
+  }
+  #test-out {
+    position: fixed; right: 18px; bottom: 62px; z-index: 9999;
+    width: min(560px, 70vw); max-height: 46vh; overflow: auto; margin: 0;
+    padding: 10px 12px; border-radius: 10px; display: none;
+    background: rgba(24,24,27,.94); color: #e4e4e7; font-size: 11px; line-height: 1.6;
+    white-space: pre-wrap;
+  }
+</style>
+
 <script>
-// —— 极简假上下文，够让脚本挂载起来 ——
+/* ============ 假酒馆上下文（够测试绑定、快照、推理隔离） ============ */
 const presetNames = ['预设 · 日常', '预设 · 剧情', '预设 · 战斗', '预设 · 测试'];
+const reasoningNames = ['推理 · 日常', '推理 · 剧情', '推理 · 战斗'];
+
+function makeSelect(id, names) {
+  const s = document.createElement('select');
+  s.id = id;
+  names.forEach((n, i) => {
+    const o = document.createElement('option');
+    o.value = String(i);
+    o.textContent = n;
+    s.appendChild(o);
+  });
+  s.style.cssText = 'position:fixed;left:-9999px;';
+  document.body.appendChild(s);
+  return s;
+}
+const selMain = makeSelect('settings_preset_openai', presetNames);
+const selReason = makeSelect('reasoning_select', reasoningNames);
+
+/* 正则 / 脚本的假存储（结构与酒馆助手一致） */
+const regexStore = {
+  global: [
+    { id: 'rg1', script_name: '正则A', enabled: true },
+    { id: 'rg2', script_name: '正则B', enabled: false },
+  ],
+  character: [{ id: 'rc1', script_name: '角色正则', enabled: true }],
+  preset: [{ id: 'rp1', script_name: '预设正则', enabled: true }],
+};
+const mkScript = (id, name, enabled) => ({
+  type: 'script', id, name, enabled, content: '', info: '',
+  button: { enabled: true, buttons: [] }, data: {}, export_with: { data: true, button: true },
+});
+const scriptStore = {
+  global: [
+    mkScript('sg1', '脚本A', true),
+    { type: 'folder', id: 'sf1', name: '分组', enabled: true, icon: '', color: '', scripts: [mkScript('sg2', '脚本B', false)] },
+  ],
+  character: [],
+  preset: [],
+};
+
+const clone = v => JSON.parse(JSON.stringify(v));
+
+window.TavernHelper = {
+  getTavernRegexes: ({ type }) => clone(regexStore[type] || []),
+  updateTavernRegexesWith: (fn, { type }) => { regexStore[type] = fn(clone(regexStore[type] || [])) || []; return regexStore[type]; },
+  getScriptTrees: ({ type }) => clone(scriptStore[type] || []),
+  updateScriptTreesWith: (fn, { type }) => { scriptStore[type] = fn(clone(scriptStore[type] || [])) || []; return scriptStore[type]; },
+  getPresetNames: async () => presetNames.slice(),
+  getPreset: async () => ({}),
+};
+
+const listeners = {};
 const fakeCtx = {
-  characters: [{ name: '测试角色', avatar: 'test.png' }],
+  characters: [
+    { name: '测试角色', avatar: 'test.png' },
+    { name: '角色B', avatar: 'b.png' },
+  ],
   characterId: 0,
-  getCurrentChatId: () => '测试角色 - 2026-12-13',
-  eventSource: { on() {}, removeListener() {} },
-  eventTypes: {},
+  chatId: '测试角色 - 2026-12-13',
+  getCurrentChatId() { return this.chatId; },
+  eventSource: {
+    on(ev, fn) { (listeners[ev] = listeners[ev] || []).push(fn); },
+    removeListener(ev, fn) { listeners[ev] = (listeners[ev] || []).filter(x => x !== fn); },
+    emit(ev) { (listeners[ev] || []).forEach(fn => { try { fn(); } catch {} }); },
+  },
+  eventTypes: {
+    CHAT_CHANGED: 'chat_changed',
+    CHARACTER_PAGE_LOADED: 'character_page_loaded',
+    CHARACTER_FIRST_MESSAGE_SELECTED: 'character_first_message_selected',
+  },
   extensionSettings: {},
   getRequestHeaders: () => ({ 'Content-Type': 'application/json' }),
-  getPresetManager: () => null,
+  getPresetManager(api) { return api === 'reasoning' ? reasoningPM : mainPM; },
 };
 window.SillyTavern = { getContext: () => fakeCtx };
 
-// 假的原生预设下拉，脚本靠它读名字/切预设
-const sel = document.createElement('select');
-sel.id = 'settings_preset_openai';
-presetNames.forEach((n, i) => {
-  const o = document.createElement('option');
-  o.value = String(i); o.textContent = n;
-  sel.appendChild(o);
+const appliedLog = [];
+selReason.addEventListener('change', () => {
+  appliedLog.push(selReason.options[selReason.selectedIndex].text.trim());
 });
-sel.style.cssText = 'position:fixed;left:-9999px;';
-document.body.appendChild(sel);
+
+const mainPM = {
+  apiId: 'openai',
+  select: selMain,
+  getPresetList: () => ({ preset_names: presetNames.slice(), presets: presetNames.map(n => ({ name: n })) }),
+  findPreset(name) { return Array.from(selMain.options).findIndex(o => o.text.trim() === name); },
+  selectPreset(v) { selMain.value = String(v); selMain.dispatchEvent(new Event('change')); },
+};
+const reasoningPM = {
+  apiId: 'reasoning',
+  select: selReason,
+  getPresetList: () => ({ presets: reasoningNames.map(n => ({ name: n, prefix: 'think', suffix: '/think' })) }),
+  findPreset(name) { return Array.from(selReason.options).findIndex(o => o.text.trim() === name); },
+  selectPreset(v) {
+    if (typeof v === 'number' || /^\d+$/.test(String(v))) selReason.value = String(v);
+    else selReason.value = String(reasoningPM.findPreset(String(v)));
+    selReason.dispatchEvent(new Event('change'));
+  },
+};
+
+/* 测试钩子 */
+const curText = sel => (sel.options[sel.selectedIndex] || {}).text || '';
+window.__t = {
+  presets: () => presetNames.slice(),
+  reasonings: () => reasoningNames.slice(),
+  cur: () => curText(selMain).trim(),
+  curReason: () => curText(selReason).trim(),
+  applied: () => appliedLog.slice(),
+  setPreset(name) { selMain.value = String(presetNames.indexOf(name)); selMain.dispatchEvent(new Event('change')); },
+  setReason(name) { selReason.value = String(reasoningNames.indexOf(name)); selReason.dispatchEvent(new Event('change')); },
+  who() {
+    const c = fakeCtx.characters[fakeCtx.characterId];
+    return { char: c.name, avatar: c.avatar, chat: fakeCtx.chatId };
+  },
+  enter(charIdx, chatId) {
+    fakeCtx.characterId = charIdx;
+    if (chatId !== undefined) fakeCtx.chatId = chatId;
+    fakeCtx.eventSource.emit('chat_changed');
+  },
+  regex() { return clone(regexStore); },
+  scripts() { return clone(scriptStore); },
+  setRegex(id, enabled) {
+    Object.values(regexStore).flat().forEach(r => { if (r.id === id) r.enabled = enabled; });
+  },
+  setScript(id, enabled) {
+    const walk = arr => (arr || []).forEach(t => { if (t.id === id) t.enabled = enabled; walk(t.scripts); });
+    Object.values(scriptStore).forEach(walk);
+  },
+  on() {
+    const on = [];
+    Object.values(regexStore).flat().forEach(r => r.enabled && on.push(r.id));
+    Object.values(scriptStore).flatMap(t => t.type === 'folder' ? t.scripts : [t]).forEach(s => s.enabled && on.push(s.id));
+    return on.sort();
+  },
+};
 </script>
 
 <script type="module">
@@ -65,6 +199,232 @@ document.body.appendChild(sel);
     d.textContent = '挂载失败：' + (e && e.stack || e);
     document.body.appendChild(d);
   }
+</script>
+
+<script>
+/* ============ 回归测试（页面世界执行，结果写进 #test-out） ============ */
+const $ = s => document.querySelector(s);
+const $$ = s => Array.from(document.querySelectorAll(s));
+const click = el => el && el.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+const tap = el => {
+  if (!el) return;
+  const r = el.getBoundingClientRect();
+  const opts = { bubbles: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, pointerId: 1, pointerType: 'mouse', isPrimary: true };
+  el.dispatchEvent(new PointerEvent('pointerdown', opts));
+  el.dispatchEvent(new PointerEvent('pointerup', opts));
+};
+const wait = ms => new Promise(r => setTimeout(r, ms));
+
+async function promptAnswer(v) {
+  await wait(90);
+  const i = $('#th-pm-prompt-input');
+  if (!i) throw new Error('没有弹出输入框');
+  i.value = v;
+  click($('#th-pm-prompt-yes'));
+  await wait(180);
+}
+async function confirmOk() {
+  await wait(90);
+  const b = $('#th-pm-confirm-yes');
+  if (!b) throw new Error('没有弹出确认框');
+  click(b);
+  await wait(400);
+}
+const itemEl = name => $$('.th-pm-item').find(el => (el.querySelector('.th-pm-item-name') || {}).title === name);
+const snapCard = name => $$('.th-pm-snap-card').find(el => (el.querySelector('.th-pm-snap-name') || {}).title === name);
+const crumbs = () => $$('#th-pm-snap-path .th-pm-crumb').map(b => b.textContent.trim());
+
+async function ensureOpen() {
+  const ov = document.querySelector('#th-pm-overlay');
+  if (ov && getComputedStyle(ov).display !== 'none') return;
+  tap(document.querySelector('#th-pm-ball'));
+  await wait(500);
+}
+
+async function t1() {
+  const out = { name: 'T1 推理绑定隔离' };
+  await ensureOpen();
+  click($('[data-tab="presets"]'));
+  await wait(400);
+  __t.setPreset('预设 · 日常');
+  __t.setReason('推理 · 日常');
+  await wait(250);
+  out.before = [__t.cur(), __t.curReason()];
+
+  const card = itemEl('预设 · 战斗');
+  click(card.querySelector('.th-pm-item-reason'));
+  await wait(250);
+  const opt = $$('#th-pm-reason-list .th-pm-move-opt').find(o => o.textContent.includes('推理 · 剧情'));
+  click(opt);
+  await wait(450);
+  out.afterEditProp2 = [__t.cur(), __t.curReason()];
+  out.isolated = out.afterEditProp2[0] === '预设 · 日常' && out.afterEditProp2[1] === '推理 · 日常';
+
+  click(itemEl('预设 · 战斗').querySelector('[title="切换到此预设"]'));
+  await confirmOk();
+  await wait(600);
+  out.afterSwitch = [__t.cur(), __t.curReason()];
+  out.switchOK = out.afterSwitch[0] === '预设 · 战斗' && out.afterSwitch[1] === '推理 · 剧情';
+  out.pass = out.isolated && out.switchOK;
+  return out;
+}
+
+async function t2() {
+  const out = { name: 'T2 快照多级文件夹 + 搜索清空' };
+  await ensureOpen();
+  click($('[data-tab="snap"]'));
+  await wait(300);
+  click($('#th-pm-snap-folder'));
+  await promptAnswer('古代');
+  out.afterCreateRoot = crumbs();
+
+  // 回到根，用文件夹卡上的 ＋ 建子层
+  const nav = $$('#th-pm-snap-path [data-nav]').find(b => b.dataset.nav === '-1');
+  click(nav);
+  await wait(300);
+  const card = $$('#th-pm-snap-body .th-pm-folder-card').find(c => (c.querySelector('.th-pm-folder-nm') || {}).textContent === '古代');
+  out.rootHasAncient = !!card;
+  click(card.querySelector('[data-fnew]'));
+  await promptAnswer('战斗');
+  out.afterChild = crumbs();
+
+  click($('#th-pm-snap-folder'));
+  await promptAnswer('嘻嘻哈哈老师');
+  out.afterGrandChild = crumbs();
+
+  const input = $('#th-pm-snap-search');
+  input.value = '测试关键字';
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  await wait(250);
+  const clearBtn = $('#th-pm-snap-search-clear');
+  out.clearVisible = !!clearBtn && getComputedStyle(clearBtn).display !== 'none';
+  click(clearBtn);
+  await wait(250);
+  out.clearWorks = input.value === '' && getComputedStyle($('#th-pm-snap-search-clear')).display === 'none';
+
+  out.pass = out.afterChild.length === 3 && out.afterGrandChild.length === 4 && out.clearVisible && out.clearWorks;
+  return out;
+}
+
+async function t3() {
+  const out = { name: 'T3 快照记录并还原本体/正则/脚本/推理' };
+  await ensureOpen();
+  __t.setPreset('预设 · 战斗');
+  __t.setReason('推理 · 剧情');
+  __t.setRegex('rg1', false); __t.setRegex('rg2', true);
+  __t.setScript('sg1', false); __t.setScript('sg2', true);
+  out.stateAtCapture = __t.on();
+
+  click($('[data-tab="snap"]'));
+  await wait(250);
+  click($('#th-pm-snap-new'));
+  await promptAnswer('快照A');
+  await wait(450);
+  const card = snapCard('快照A');
+  out.cardMeta = card ? card.querySelector('.th-pm-snap-meta').textContent.replace(/\s+/g, ' ').trim() : 'missing';
+
+  __t.setRegex('rg1', true); __t.setRegex('rg2', false);
+  __t.setScript('sg1', true); __t.setScript('sg2', false);
+  out.stateBeforeRestore = __t.on();
+
+  click(card.querySelector('[data-act="apply"]'));
+  await confirmOk();
+  await wait(600);
+  out.stateAfterRestore = __t.on();
+  out.reasonAfterRestore = __t.curReason();
+  out.presetAfterRestore = __t.cur();
+  out.pass = JSON.stringify(out.stateAfterRestore) === JSON.stringify(out.stateAtCapture) && out.reasonAfterRestore === '推理 · 剧情';
+  return out;
+}
+
+async function t4() {
+  const out = { name: 'T4 聊天绑定优先于角色绑定' };
+  await ensureOpen();
+  __t.enter(1, '角色B - 聊天1');
+  await wait(500);
+  click($('[data-tab="binding"]'));
+  await wait(350);
+
+  const selChar = $('#th-pm-bind-char-select');
+  selChar.value = Array.from(selChar.options).find(o => o.textContent.trim() === '预设 · 剧情').value;
+  click($('#th-pm-bind-char-set'));
+  await wait(350);
+
+  __t.setPreset('预设 · 战斗');
+  await wait(250);
+  __t.enter(1, '角色B - 聊天1');
+  await wait(800);
+  out.fromChar = [__t.cur(), __t.curReason()];
+
+  const selChat = $('#th-pm-bind-chat-select');
+  selChat.value = Array.from(selChat.options).find(o => o.textContent.trim() === '预设 · 测试').value;
+  click($('#th-pm-bind-chat-set'));
+  await wait(350);
+  __t.enter(1, '角色B - 聊天1');
+  await wait(800);
+  out.fromChat = [__t.cur(), __t.curReason()];
+
+  click($('#th-pm-bind-chat-clear'));
+  await wait(300);
+  __t.enter(1, '角色B - 聊天1');
+  await wait(800);
+  out.fallbackToChar = [__t.cur(), __t.curReason()];
+
+  out.pass =
+    out.fromChar[0] === '预设 · 剧情' &&
+    out.fromChat[0] === '预设 · 测试' &&
+    out.fallbackToChar[0] === '预设 · 剧情';
+  return out;
+}
+
+async function t5() {
+  const out = { name: 'T5 聊天绑定快照：开关状态跟着还原' };
+  await ensureOpen();
+  click($('[data-tab="snap"]'));
+  await wait(300);
+  const si = $('#th-pm-snap-search');
+  si.value = '快照A';
+  si.dispatchEvent(new Event('input', { bubbles: true }));
+  await wait(350);
+  const card = snapCard('快照A');
+  if (!card) throw new Error('搜索不到快照A');
+  click(card.querySelector('[data-smenu]'));
+  await wait(200);
+  click(card.querySelector('[data-act="bindchat"]'));
+  await wait(400);
+
+  // 打乱开关，再进聊天看是否按快照还原
+  __t.setRegex('rg1', true); __t.setRegex('rg2', false);
+  __t.setScript('sg1', true); __t.setScript('sg2', false);
+  __t.setPreset('预设 · 日常');
+  await wait(200);
+  __t.enter(1, '角色B - 聊天1');
+  await wait(900);
+  out.restored = { preset: __t.cur(), reason: __t.curReason(), on: __t.on() };
+  out.pass = out.restored.preset === '预设 · 战斗' && out.restored.reason === '推理 · 剧情';
+  return out;
+}
+
+async function runAll() {
+  const box = $('#test-out');
+  box.style.display = 'block';
+  box.textContent = '运行中...';
+  const results = [];
+  for (const fn of [t1, t2, t3, t4, t5]) {
+    try {
+      results.push(await fn());
+    } catch (e) {
+      results.push({ name: fn.name, error: String(e && e.message || e), pass: false });
+    }
+    await wait(250);
+  }
+  const summary = results.map(r => `${r.pass ? '✅' : '❌'} ${r.name}`).join('\n');
+  box.textContent = summary + '\n\n' + JSON.stringify(results, null, 1);
+  window.__results = results;
+  return summary;
+}
+
+$('#run-tests').addEventListener('click', runAll);
 </script>
 </body>
 </html>
