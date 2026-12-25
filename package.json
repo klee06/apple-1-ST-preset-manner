@@ -1,19 +1,29 @@
 {
+<<<<<<< HEAD
   "name": "xiaoxiongmao-apple-1",
   "version": "1.4.0",
   "description": "小熊猫的苹果1号 · SillyTavern 预设管理器（分组 / 绑定 / 快照）",
+=======
+>>>>>>> e0cca34b2292912ef0238c8c149d8408d776467e
   "scripts": {
     "build:dev": "webpack --mode development",
     "build": "webpack --mode production",
     "watch": "webpack --mode development --watch --progress",
+<<<<<<< HEAD
     "release": "pnpm build && node tools/make-release.mjs",
     "stub": "node tools/make-stub-json.mjs",
+=======
+>>>>>>> e0cca34b2292912ef0238c8c149d8408d776467e
     "format": "prettier --write \"src/**/*.{ts,tsx,js,jsx,css,scss,html,vue}\" --no-error-on-unmatched-pattern",
     "lint": "eslint",
     "lint:fix": "eslint --fix",
     "dump": "node dump_schema.ts",
+<<<<<<< HEAD
     "sync": "node tavern_sync.mjs",
     "serve": "node tools/serve.mjs"
+=======
+    "sync": "node tavern_sync.mjs"
+>>>>>>> e0cca34b2292912ef0238c8c149d8408d776467e
   },
   "browserslist": [
     "defaults and partially supports es6-module"
