@@ -1,5 +1,8 @@
 node_modules
+<<<<<<< HEAD
 dist
+=======
+>>>>>>> 1fc398d400a93cfc86730cdf39734003d3570947
 
 .DS_Store
 Thumbs.db
